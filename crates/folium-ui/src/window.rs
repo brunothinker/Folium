@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +11,8 @@ use libadwaita::prelude::*;
 
 use crate::i18n::I18n;
 
+type RefreshCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 /// Shared mutable UI state holding config, active vault, tree state, and current note.
 struct AppState {
     config: AppConfig,
@@ -19,6 +21,7 @@ struct AppState {
     active_note: Option<Note>,
     current_folder: Option<String>,
     expanded_folders: HashSet<String>,
+    sidebar_note_rows: HashMap<String, adw::ActionRow>,
     i18n: Rc<I18n>,
 }
 
@@ -63,6 +66,148 @@ fn plain_text_to_blocks(text: &str) -> Vec<Block> {
         .collect()
 }
 
+
+fn start_inline_rename(
+    row: &adw::ActionRow,
+    current_name: &str,
+    on_commit: impl Fn(String) + 'static,
+    on_cancel: impl Fn() + 'static,
+) {
+    let entry = gtk4::Entry::builder()
+        .text(current_name)
+        .hexpand(true)
+        .valign(gtk4::Align::Center)
+        .margin_top(2)
+        .margin_bottom(2)
+        .margin_end(8)
+        .build();
+    entry.select_region(0, -1);
+
+    let committed = Rc::new(RefCell::new(false));
+    let on_commit = Rc::new(on_commit);
+    let on_cancel = Rc::new(on_cancel);
+
+    {
+        let committed_c = Rc::clone(&committed);
+        let on_commit_c = Rc::clone(&on_commit);
+        let on_cancel_c = Rc::clone(&on_cancel);
+        entry.connect_activate(move |e| {
+            if *committed_c.borrow() {
+                return;
+            }
+            *committed_c.borrow_mut() = true;
+            let text = e.text().trim().to_string();
+            if !text.is_empty() {
+                on_commit_c(text);
+            } else {
+                on_cancel_c();
+            }
+        });
+    }
+
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        let committed_c = Rc::clone(&committed);
+        let on_cancel_c = Rc::clone(&on_cancel);
+        key_ctrl.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk4::gdk::Key::Escape && !*committed_c.borrow() {
+                *committed_c.borrow_mut() = true;
+                on_cancel_c();
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        entry.add_controller(key_ctrl);
+    }
+
+    row.set_title("");
+    row.add_suffix(&entry);
+    entry.grab_focus();
+}
+
+fn make_ctx_item(label: &str, shortcut: &str, destructive: bool) -> gtk4::Button {
+    let row_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(32)
+        .margin_start(8)
+        .margin_end(8)
+        .margin_top(4)
+        .margin_bottom(4)
+        .hexpand(true)
+        .build();
+
+    let lbl = gtk4::Label::builder()
+        .label(label)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+
+    let sc = gtk4::Label::builder()
+        .label(shortcut)
+        .xalign(1.0)
+        .css_classes(["dim-label"])
+        .build();
+
+    row_box.append(&lbl);
+    row_box.append(&sc);
+
+    let classes: &[&str] = if destructive {
+        &["flat", "destructive-action"]
+    } else {
+        &["flat"]
+    };
+
+    gtk4::Button::builder()
+        .child(&row_box)
+        .css_classes(classes)
+        .halign(gtk4::Align::Fill)
+        .hexpand(true)
+        .build()
+}
+
+
+fn key_matches_shortcut(
+    key: gtk4::gdk::Key,
+    mods: gtk4::gdk::ModifierType,
+    shortcut: &str,
+) -> bool {
+    let trimmed = shortcut.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    let mut need_ctrl = false;
+    let mut need_shift = false;
+    let mut need_alt = false;
+    let mut key_part = "";
+
+    for part in trimmed.split('+') {
+        let p = part.trim();
+        match p.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => need_ctrl = true,
+            "shift" => need_shift = true,
+            "alt" => need_alt = true,
+            _ => key_part = p,
+        }
+    }
+
+    let has_ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
+    let has_shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+    let has_alt = mods.contains(gtk4::gdk::ModifierType::ALT_MASK);
+
+    if has_ctrl != need_ctrl || has_shift != need_shift || has_alt != need_alt {
+        return false;
+    }
+
+    let Some(name) = key.name() else {
+        return false;
+    };
+
+    name.eq_ignore_ascii_case(key_part)
+        || (key_part.eq_ignore_ascii_case("delete") && name.eq_ignore_ascii_case("Delete"))
+        || (key_part.eq_ignore_ascii_case("del") && name.eq_ignore_ascii_case("Delete"))
+}
+
 fn make_tree_guides(depth: i32) -> gtk4::Box {
     let guides = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -97,7 +242,7 @@ fn populate_tree_level(
     list: &gtk4::ListBox,
     window: &adw::ApplicationWindow,
     state: &Rc<RefCell<AppState>>,
-    refresh_self: &Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    refresh_self: &RefreshCallback,
     stack: &gtk4::Stack,
     editor_title_entry: &gtk4::Entry,
     editor_buffer: &gtk4::TextBuffer,
@@ -178,6 +323,118 @@ fn populate_tree_level(
         });
         row.add_controller(drop_target);
 
+        let f_popover = gtk4::Popover::new();
+        f_popover.set_parent(&row);
+        f_popover.set_has_arrow(false);
+        f_popover.set_halign(gtk4::Align::End);
+        f_popover.set_position(gtk4::PositionType::Bottom);
+        {
+            let pop_cleanup = f_popover.clone();
+            row.connect_destroy(move |_| {
+                pop_cleanup.unparent();
+            });
+        }
+        let f_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .width_request(210)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(4)
+            .margin_end(4)
+            .build();
+
+        let (f_lbl_rename, f_lbl_delete, f_sc_rename, f_sc_delete) = {
+            let st = state.borrow();
+            (
+                st.i18n.t("ctx.rename").to_string(),
+                st.i18n.t("ctx.delete").to_string(),
+                st.config.shortcuts.rename.clone(),
+                st.config.shortcuts.delete.clone(),
+            )
+        };
+        let f_rename_btn = make_ctx_item(&f_lbl_rename, &f_sc_rename, false);
+        let f_delete_btn = make_ctx_item(&f_lbl_delete, &f_sc_delete, true);
+        f_box.append(&f_rename_btn);
+        f_box.append(
+            &gtk4::Separator::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .margin_top(2)
+                .margin_bottom(2)
+                .build(),
+        );
+        f_box.append(&f_delete_btn);
+        f_popover.set_child(Some(&f_box));
+
+        let f_right_click = gtk4::GestureClick::builder().button(3).build();
+        let f_pop_rc = f_popover.clone();
+        f_right_click.connect_pressed(move |_, _, _, _| {
+            f_pop_rc.popup();
+        });
+        row.add_controller(f_right_click);
+
+        let f_id_rename = folder.id.clone();
+        let f_current_name = folder.name.clone();
+        let f_state = Rc::clone(state);
+        let f_refresh = Rc::clone(refresh_self);
+        let f_pop_r = f_popover.clone();
+        let row_f = row.clone();
+        f_rename_btn.connect_clicked(move |_| {
+            f_pop_r.popdown();
+            let state_c = Rc::clone(&f_state);
+            let refresh_c = Rc::clone(&f_refresh);
+            let fid = f_id_rename.clone();
+            start_inline_rename(
+                &row_f,
+                &f_current_name,
+                move |new_name| {
+                    if let Some(ref vault) = state_c.borrow().vault {
+                        let _ = vault.rename_folder(&fid, &new_name);
+                    }
+                    if let Some(ref f) = *refresh_c.borrow() {
+                        f();
+                    }
+                },
+                {
+                    let refresh_cancel = Rc::clone(&f_refresh);
+                    move || {
+                        if let Some(ref f) = *refresh_cancel.borrow() {
+                            f();
+                        }
+                    }
+                },
+            );
+        });
+
+        let f_id_del = folder.id.clone();
+        let f_state_del = Rc::clone(state);
+        let f_refresh_del = Rc::clone(refresh_self);
+        let f_pop_del = f_popover.clone();
+        f_delete_btn.connect_clicked(move |_| {
+            f_pop_del.popdown();
+            let mut st = f_state_del.borrow_mut();
+            if let Some(ref vault) = st.vault {
+                let _ = vault.delete_folder(&f_id_del, now_unix());
+            }
+            if st.current_folder.as_deref() == Some(f_id_del.as_str()) {
+                st.current_folder = None;
+            }
+            st.expanded_folders.remove(&f_id_del);
+            // Se a nota ativa foi movida para a lixeira junto com a pasta, limpa a seleção
+            let active_still_exists = st
+                .active_note
+                .as_ref()
+                .and_then(|n| st.vault.as_ref().and_then(|v| v.load_note(&n.id).ok()))
+                .is_some();
+            if !active_still_exists {
+                st.active_note = None;
+            }
+            drop(st);
+            if let Some(ref f) = *f_refresh_del.borrow() {
+                f();
+            }
+        });
+
         list.append(&row);
 
         if is_expanded {
@@ -227,54 +484,75 @@ fn populate_tree_level(
         prefix_box.append(&note_icon);
         row.add_prefix(&prefix_box);
 
-        let rename_btn = gtk4::Button::builder()
-            .icon_name("document-edit-symbolic")
-            .tooltip_text(state.borrow().i18n.t("note.rename_tooltip"))
-            .css_classes(["flat", "circular"])
-            .valign(gtk4::Align::Center)
+        let ctx_popover = gtk4::Popover::new();
+        ctx_popover.set_parent(&row);
+        ctx_popover.set_has_arrow(false);
+        ctx_popover.set_halign(gtk4::Align::End);
+        ctx_popover.set_position(gtk4::PositionType::Bottom);
+        {
+            let pop_cleanup = ctx_popover.clone();
+            row.connect_destroy(move |_| {
+                pop_cleanup.unparent();
+            });
+        }
+        let ctx_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .width_request(210)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(4)
+            .margin_end(4)
             .build();
+
+        let (lbl_rename, lbl_delete, sc_rename, sc_delete) = {
+            let st = state.borrow();
+            (
+                st.i18n.t("ctx.rename").to_string(),
+                st.i18n.t("ctx.delete").to_string(),
+                st.config.shortcuts.rename.clone(),
+                st.config.shortcuts.delete.clone(),
+            )
+        };
+
+        let ctx_rename_btn = make_ctx_item(&lbl_rename, &sc_rename, false);
+        let ctx_delete_btn = make_ctx_item(&lbl_delete, &sc_delete, true);
+
+        ctx_box.append(&ctx_rename_btn);
+        ctx_box.append(
+            &gtk4::Separator::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .margin_top(2)
+                .margin_bottom(2)
+                .build(),
+        );
+        ctx_box.append(&ctx_delete_btn);
+        ctx_popover.set_child(Some(&ctx_box));
+
+        let right_click = gtk4::GestureClick::builder().button(3).build();
+        let pop_rc = ctx_popover.clone();
+        right_click.connect_pressed(move |_, _, _, _| {
+            pop_rc.popup();
+        });
+        row.add_controller(right_click);
 
         let rename_note_id = note.id.clone();
         let rename_current_title = note.title.clone();
-        let window_r = window.clone();
         let state_r = Rc::clone(state);
         let refresh_r = Rc::clone(refresh_self);
         let title_entry_r = editor_title_entry.clone();
-        rename_btn.connect_clicked(move |_| {
-            let i18n = Rc::clone(&state_r.borrow().i18n);
-            let dialog = gtk4::Window::builder()
-                .title(i18n.t("dialog.rename_note_title"))
-                .transient_for(&window_r)
-                .modal(true)
-                .default_width(320)
-                .build();
-
-            let vbox = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Vertical)
-                .spacing(12)
-                .margin_top(16)
-                .margin_bottom(16)
-                .margin_start(16)
-                .margin_end(16)
-                .build();
-
-            let entry = gtk4::Entry::builder()
-                .text(&rename_current_title)
-                .build();
-            let confirm_btn = gtk4::Button::builder()
-                .label(i18n.t("dialog.rename_save"))
-                .css_classes(["suggested-action"])
-                .build();
-
+        let pop_r = ctx_popover.clone();
+        let row_n = row.clone();
+        ctx_rename_btn.connect_clicked(move |_| {
+            pop_r.popdown();
             let state_c = Rc::clone(&state_r);
             let refresh_c = Rc::clone(&refresh_r);
-            let dialog_c = dialog.clone();
-            let entry_c = entry.clone();
             let nid = rename_note_id.clone();
             let te_c = title_entry_r.clone();
-            confirm_btn.connect_clicked(move |_| {
-                let new_title = entry_c.text().trim().to_string();
-                if !new_title.is_empty() {
+            start_inline_rename(
+                &row_n,
+                &rename_current_title,
+                move |new_title| {
                     let mut st = state_c.borrow_mut();
                     let mut updated = None;
                     if let Some(ref vault) = st.vault {
@@ -295,21 +573,36 @@ fn populate_tree_level(
                     if let Some(ref f) = *refresh_c.borrow() {
                         f();
                     }
-                }
-                dialog_c.close();
-            });
-
-            let confirm_btn_enter = confirm_btn.clone();
-            entry.connect_activate(move |_| {
-                confirm_btn_enter.emit_clicked();
-            });
-
-            vbox.append(&entry);
-            vbox.append(&confirm_btn);
-            dialog.set_child(Some(&vbox));
-            dialog.present();
+                },
+                {
+                    let refresh_cancel = Rc::clone(&refresh_r);
+                    move || {
+                        if let Some(ref f) = *refresh_cancel.borrow() {
+                            f();
+                        }
+                    }
+                },
+            );
         });
-        row.add_suffix(&rename_btn);
+
+        let del_note_id = note.id.clone();
+        let state_del = Rc::clone(state);
+        let refresh_del = Rc::clone(refresh_self);
+        let pop_del = ctx_popover.clone();
+        ctx_delete_btn.connect_clicked(move |_| {
+            pop_del.popdown();
+            let mut st = state_del.borrow_mut();
+            if let Some(ref vault) = st.vault {
+                let _ = vault.trash_note(&del_note_id, now_unix());
+            }
+            if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(del_note_id.as_str()) {
+                st.active_note = None;
+            }
+            drop(st);
+            if let Some(ref f) = *refresh_del.borrow() {
+                f();
+            }
+        });
 
         let drag_source = gtk4::DragSource::builder()
             .actions(gtk4::gdk::DragAction::MOVE)
@@ -363,6 +656,11 @@ fn populate_tree_level(
             }
         });
 
+        state
+            .borrow_mut()
+            .sidebar_note_rows
+            .insert(note.id.clone(), row.clone());
+
         list.append(&row);
     }
 }
@@ -389,6 +687,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         active_note: None,
         current_folder: None,
         expanded_folders: HashSet::new(),
+        sidebar_note_rows: HashMap::new(),
         i18n: Rc::clone(&i18n),
     }));
 
@@ -579,19 +878,105 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .build();
 
     let sidebar_toolbar = adw::ToolbarView::new();
-    let sidebar_header = adw::HeaderBar::new();
-    let sidebar_home_btn = gtk4::Button::builder()
-        .icon_name("go-home-symbolic")
-        .tooltip_text(i18n.t("editor.home"))
+    let sidebar_header = adw::HeaderBar::builder()
+        .show_title(false)
         .build();
-    let sidebar_new_btn = gtk4::Button::builder()
-        .icon_name("list-add-symbolic")
-        .tooltip_text(i18n.t("editor.new_note"))
+
+    let sidebar_vault_name_label = gtk4::Label::builder()
+        .label(i18n.t("app.title"))
+        .css_classes(["title-3"])
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .margin_start(4)
         .build();
-    sidebar_header.pack_start(&sidebar_home_btn);
-    sidebar_header.pack_end(&sidebar_new_btn);
+
+    let sidebar_switch_vault_btn = gtk4::Button::builder()
+        .icon_name("pan-down-symbolic")
+        .tooltip_text(i18n.t("home.switch_vault"))
+        .css_classes(["flat", "circular"])
+        .build();
+
+    sidebar_header.pack_start(&sidebar_vault_name_label);
+    sidebar_header.pack_end(&sidebar_switch_vault_btn);
     sidebar_toolbar.add_top_bar(&sidebar_header);
-    sidebar_toolbar.set_content(Some(&sidebar_scroll));
+
+    let sidebar_actions_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
+        .margin_end(8)
+        .build();
+
+    let create_row_label = gtk4::Label::builder()
+        .label(i18n.t("sidebar.create"))
+        .css_classes(["heading"])
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+
+    let sidebar_new_note_btn = gtk4::Button::builder()
+        .icon_name("document-new-symbolic")
+        .tooltip_text(i18n.t("home.new_note"))
+        .css_classes(["flat"])
+        .build();
+
+    let sidebar_new_folder_btn = gtk4::Button::builder()
+        .icon_name("folder-new-symbolic")
+        .tooltip_text(i18n.t("home.new_folder"))
+        .css_classes(["flat"])
+        .build();
+
+    sidebar_actions_row.append(&create_row_label);
+    sidebar_actions_row.append(&sidebar_new_note_btn);
+    sidebar_actions_row.append(&sidebar_new_folder_btn);
+
+    let top_bars_size_group = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
+    top_bars_size_group.add_widget(&sidebar_actions_row);
+
+    let sidebar_footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .build();
+    sidebar_footer.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+
+    let settings_btn_content = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .margin_top(4)
+        .margin_bottom(4)
+        .margin_start(4)
+        .margin_end(4)
+        .build();
+    settings_btn_content.append(&gtk4::Image::from_icon_name("emblem-system-symbolic"));
+    settings_btn_content.append(
+        &gtk4::Label::builder()
+            .label(i18n.t("home.settings"))
+            .xalign(0.0)
+            .build(),
+    );
+
+    let sidebar_settings_btn = gtk4::Button::builder()
+        .child(&settings_btn_content)
+        .tooltip_text(i18n.t("home.settings"))
+        .css_classes(["flat"])
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(8)
+        .margin_end(8)
+        .halign(gtk4::Align::Fill)
+        .build();
+    sidebar_footer.append(&sidebar_settings_btn);
+
+    let sidebar_content_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .build();
+    sidebar_content_box.append(&sidebar_actions_row);
+    sidebar_content_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    sidebar_content_box.append(&sidebar_scroll);
+    sidebar_content_box.append(&sidebar_footer);
+
+    sidebar_toolbar.set_content(Some(&sidebar_content_box));
 
     let sidebar_page = adw::NavigationPage::builder()
         .title(i18n.t("editor.sidebar_title"))
@@ -630,6 +1015,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .spacing(4)
         .hexpand(true)
         .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
         .build();
 
     let toolbar_placeholder_label = gtk4::Label::builder()
@@ -641,6 +1027,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     editor_topbar.append(&editor_title_entry);
     editor_topbar.append(&topbar_sep);
     editor_topbar.append(&editor_toolbar_slot);
+    editor_topbar.set_margin_top(0);
+    editor_topbar.set_margin_bottom(0);
+    top_bars_size_group.add_widget(&editor_topbar);
 
     let topbar_bottom_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
 
@@ -686,7 +1075,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     split_view.set_content(Some(&content_page));
     stack.add_named(&split_view, Some("editor"));
 
-    // --- 4. Settings View ---
+    // --- 4. Settings View (abas: Geral / Atalhos) ---
     let settings_toolbar = adw::ToolbarView::new();
     let settings_header = adw::HeaderBar::new();
     let settings_back_btn = gtk4::Button::builder()
@@ -694,6 +1083,13 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .tooltip_text(i18n.t("settings.back"))
         .build();
     settings_header.pack_start(&settings_back_btn);
+
+    let settings_view_stack = adw::ViewStack::new();
+    let settings_switcher = adw::ViewSwitcher::builder()
+        .stack(&settings_view_stack)
+        .policy(adw::ViewSwitcherPolicy::Wide)
+        .build();
+    settings_header.set_title_widget(Some(&settings_switcher));
     settings_toolbar.add_top_bar(&settings_header);
 
     let vault_path_label = gtk4::Label::builder()
@@ -706,7 +1102,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .halign(gtk4::Align::Start)
         .build();
 
-    let settings_box = gtk4::Box::builder()
+    let general_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
         .margin_top(24)
@@ -714,23 +1110,23 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .margin_start(24)
         .margin_end(24)
         .build();
-    settings_box.append(
+    general_box.append(
         &gtk4::Label::builder()
             .label(i18n.t("settings.active_vault"))
             .css_classes(["title-4"])
             .xalign(0.0)
             .build(),
     );
-    settings_box.append(&vault_path_label);
-    settings_box.append(&change_vault_btn);
-
-    settings_box.append(&gtk4::Separator::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .margin_top(12)
-        .margin_bottom(12)
-        .build());
-
-    settings_box.append(
+    general_box.append(&vault_path_label);
+    general_box.append(&change_vault_btn);
+    general_box.append(
+        &gtk4::Separator::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .margin_top(12)
+            .margin_bottom(12)
+            .build(),
+    );
+    general_box.append(
         &gtk4::Label::builder()
             .label(i18n.t("settings.language"))
             .css_classes(["title-4"])
@@ -740,29 +1136,120 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
 
     let lang_dropdown = gtk4::DropDown::from_strings(&["English", "Português (Brasil)"]);
     lang_dropdown.set_halign(gtk4::Align::Start);
-    let current_lang_idx = if state.borrow().config.language.starts_with("pt") { 1 } else { 0 };
-    lang_dropdown.set_selected(current_lang_idx);
-    settings_box.append(&lang_dropdown);
+    lang_dropdown.set_selected(if state.borrow().config.language.starts_with("pt") { 1 } else { 0 });
+    general_box.append(&lang_dropdown);
 
-    let lang_hint_label = gtk4::Label::builder()
-        .label(i18n.t("settings.language_restart_hint"))
+    let general_clamp = adw::Clamp::builder().maximum_size(600).child(&general_box).build();
+    settings_view_stack.add_titled_with_icon(
+        &general_clamp,
+        Some("general"),
+        i18n.t("settings.tab_general"),
+        "emblem-system-symbolic",
+    );
+
+    let (sc_rename_init, sc_delete_init, sc_new_note_init, sc_new_folder_init) = {
+        let st = state.borrow();
+        (
+            st.config.shortcuts.rename.clone(),
+            st.config.shortcuts.delete.clone(),
+            st.config.shortcuts.new_note.clone(),
+            st.config.shortcuts.new_folder.clone(),
+        )
+    };
+
+    let shortcuts_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(24)
+        .margin_bottom(24)
+        .margin_start(24)
+        .margin_end(24)
+        .build();
+
+    let make_shortcut_row = |label: &str, value: &str| {
+        let entry = gtk4::Entry::builder()
+            .text(value)
+            .valign(gtk4::Align::Center)
+            .width_chars(14)
+            .build();
+        let row = adw::ActionRow::builder().title(label).build();
+        row.add_suffix(&entry);
+        (row, entry)
+    };
+
+    let shortcuts_list = gtk4::ListBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+
+    let (row_rename, sc_rename_entry) =
+        make_shortcut_row(i18n.t("settings.shortcut_rename"), &sc_rename_init);
+    let (row_delete, sc_delete_entry) =
+        make_shortcut_row(i18n.t("settings.shortcut_delete"), &sc_delete_init);
+    let (row_new_note, sc_new_note_entry) =
+        make_shortcut_row(i18n.t("settings.shortcut_new_note"), &sc_new_note_init);
+    let (row_new_folder, sc_new_folder_entry) =
+        make_shortcut_row(i18n.t("settings.shortcut_new_folder"), &sc_new_folder_init);
+
+    shortcuts_list.append(&row_rename);
+    shortcuts_list.append(&row_delete);
+    shortcuts_list.append(&row_new_note);
+    shortcuts_list.append(&row_new_folder);
+
+    let save_shortcuts_btn = gtk4::Button::builder()
+        .label(i18n.t("settings.shortcuts_save"))
+        .css_classes(["suggested-action"])
+        .halign(gtk4::Align::Start)
+        .build();
+
+    let shortcuts_status_label = gtk4::Label::builder()
+        .label(i18n.t("settings.shortcuts_saved"))
         .css_classes(["dim-label", "caption"])
         .xalign(0.0)
         .visible(false)
         .build();
-    settings_box.append(&lang_hint_label);
 
-    let settings_clamp = adw::Clamp::builder()
-        .maximum_size(600)
-        .child(&settings_box)
-        .build();
-    settings_toolbar.set_content(Some(&settings_clamp));
+    {
+        let state_sc = Rc::clone(&state);
+        let e_rename = sc_rename_entry.clone();
+        let e_delete = sc_delete_entry.clone();
+        let e_note = sc_new_note_entry.clone();
+        let e_folder = sc_new_folder_entry.clone();
+        let status_c = shortcuts_status_label.clone();
+        save_shortcuts_btn.connect_clicked(move |_| {
+            let mut st = state_sc.borrow_mut();
+            let config_path = st.config_path.clone();
+            let updated = folium_core::ShortcutsConfig {
+                rename: e_rename.text().trim().to_string(),
+                delete: e_delete.text().trim().to_string(),
+                new_note: e_note.text().trim().to_string(),
+                new_folder: e_folder.text().trim().to_string(),
+            };
+            if st.config.set_shortcuts(updated, &config_path).is_ok() {
+                status_c.set_visible(true);
+            }
+        });
+    }
+
+    shortcuts_box.append(&shortcuts_list);
+    shortcuts_box.append(&save_shortcuts_btn);
+    shortcuts_box.append(&shortcuts_status_label);
+
+    let shortcuts_clamp = adw::Clamp::builder().maximum_size(600).child(&shortcuts_box).build();
+    settings_view_stack.add_titled_with_icon(
+        &shortcuts_clamp,
+        Some("shortcuts"),
+        i18n.t("settings.tab_shortcuts"),
+        "preferences-desktop-keyboard-shortcuts-symbolic",
+    );
+
+    settings_toolbar.set_content(Some(&settings_view_stack));
     stack.add_named(&settings_toolbar, Some("settings"));
 
     window.set_content(Some(&stack));
 
     // --- Refresh Helpers ---
-    let refresh_lists: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let refresh_lists: RefreshCallback = Rc::new(RefCell::new(None));
     let refresh_lists_impl: Rc<dyn Fn()> = {
         let state = Rc::clone(&state);
         let refresh_self = Rc::clone(&refresh_lists);
@@ -773,6 +1260,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let editor_buffer = editor_buffer.clone();
         let vault_path_label = vault_path_label.clone();
         let vault_name_label = vault_name_label.clone();
+        let sidebar_vault_name_label = sidebar_vault_name_label.clone();
         let home_back_folder_btn = home_back_folder_btn.clone();
         let home_switch_vault_btn = home_switch_vault_btn.clone();
         let window = window.clone();
@@ -784,6 +1272,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             while let Some(child) = sidebar_list.first_child() {
                 sidebar_list.remove(&child);
             }
+            state.borrow_mut().sidebar_note_rows.clear();
 
             let (notes, folders, active_id, current_folder, vault_name, expanded, i18n) = {
                 let st = state.borrow();
@@ -821,6 +1310,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 home_switch_vault_btn.set_visible(false);
             } else {
                 vault_name_label.set_label(&vault_name);
+                sidebar_vault_name_label.set_label(&vault_name);
                 home_back_folder_btn.set_visible(false);
                 home_switch_vault_btn.set_visible(true);
             }
@@ -886,7 +1376,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             drop(st);
             refresh();
-            stack.set_visible_child_name("home");
+            stack.set_visible_child_name("editor");
         })
     };
 
@@ -1008,19 +1498,21 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let refresh = Rc::clone(&refresh_lists_impl);
         settings_back_btn.connect_clicked(move |_| {
             refresh();
-            stack.set_visible_child_name("home");
+            stack.set_visible_child_name("editor");
         });
     }
     {
+        let prompt = Rc::clone(&prompt_folder_dialog);
+        sidebar_switch_vault_btn.connect_clicked(move |_| prompt());
+    }
+    {
         let stack = stack.clone();
-        let refresh = Rc::clone(&refresh_lists_impl);
-        sidebar_home_btn.connect_clicked(move |_| {
-            refresh();
-            stack.set_visible_child_name("home");
+        sidebar_settings_btn.connect_clicked(move |_| {
+            stack.set_visible_child_name("settings");
         });
     }
 
-    let open_create_modal: Rc<dyn Fn()> = {
+    let open_create_modal: Rc<dyn Fn(bool)> = {
         let state = Rc::clone(&state);
         let window = window.clone();
         let stack = stack.clone();
@@ -1029,67 +1521,47 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let refresh = Rc::clone(&refresh_lists_impl);
         let i18n = Rc::clone(&i18n);
 
-        Rc::new(move || {
+        Rc::new(move |is_note: bool| {
+            let dialog_title = if is_note {
+                i18n.t("home.new_note")
+            } else {
+                i18n.t("home.new_folder")
+            };
+            let prompt_text = if is_note {
+                i18n.t("dialog.new_note_prompt")
+            } else {
+                i18n.t("dialog.new_folder_prompt")
+            };
+            let default_name = if is_note {
+                i18n.t("editor.untitled_note").to_string()
+            } else {
+                i18n.t("dialog.default_folder_name").to_string()
+            };
+
             let dialog = gtk4::Window::builder()
-                .title(i18n.t("dialog.create_item_title"))
+                .title(dialog_title)
                 .transient_for(&window)
                 .modal(true)
-                .default_width(360)
+                .default_width(340)
                 .resizable(false)
                 .build();
 
             let vbox = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
-                .spacing(16)
-                .margin_top(20)
-                .margin_bottom(20)
-                .margin_start(20)
-                .margin_end(20)
-                .build();
-
-            // Dois cards lado a lado: Nota (File) e Pasta (Directory)
-            let cards_row = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Horizontal)
                 .spacing(12)
-                .homogeneous(true)
+                .margin_top(18)
+                .margin_bottom(18)
+                .margin_start(18)
+                .margin_end(18)
                 .build();
 
-            let make_card_content = |icon_name: &str, label_text: &str| {
-                let b = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Vertical)
-                    .spacing(6)
-                    .halign(gtk4::Align::Center)
-                    .valign(gtk4::Align::Center)
-                    .margin_top(12)
-                    .margin_bottom(12)
-                    .margin_start(12)
-                    .margin_end(12)
-                    .build();
-                b.append(&gtk4::Image::builder().icon_name(icon_name).pixel_size(24).build());
-                b.append(&gtk4::Label::new(Some(label_text)));
-                b
-            };
-
-            let note_card_btn = gtk4::ToggleButton::builder()
-                .active(true)
-                .css_classes(["card", "suggested-action"])
-                .child(&make_card_content("text-x-generic-symbolic", i18n.t("dialog.type_note")))
+            let prompt_label = gtk4::Label::builder()
+                .label(prompt_text)
+                .xalign(0.0)
                 .build();
-
-            let folder_card_btn = gtk4::ToggleButton::builder()
-                .group(&note_card_btn)
-                .css_classes(["card"])
-                .child(&make_card_content("folder-symbolic", i18n.t("dialog.type_folder")))
-                .build();
-
-            cards_row.append(&note_card_btn);
-            cards_row.append(&folder_card_btn);
-
-            let default_note = i18n.t("editor.untitled_note").to_string();
-            let default_folder = i18n.t("dialog.default_folder_name").to_string();
 
             let name_entry = gtk4::Entry::builder()
-                .text(&default_note)
+                .text(&default_name)
                 .placeholder_text(i18n.t("dialog.item_name_placeholder"))
                 .build();
             name_entry.select_region(0, -1);
@@ -1099,43 +1571,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 .css_classes(["suggested-action"])
                 .build();
 
-            // Destaca o card selecionado e troca o nome default se o usuário não alterou
-            {
-                let note_btn_c = note_card_btn.clone();
-                let folder_btn_c = folder_card_btn.clone();
-                let entry_c = name_entry.clone();
-                let def_n = default_note.clone();
-                let def_f = default_folder.clone();
-                note_card_btn.connect_toggled(move |btn| {
-                    if btn.is_active() {
-                        note_btn_c.add_css_class("suggested-action");
-                        folder_btn_c.remove_css_class("suggested-action");
-                        if entry_c.text().as_str() == def_f || entry_c.text().trim().is_empty() {
-                            entry_c.set_text(&def_n);
-                            entry_c.select_region(0, -1);
-                        }
-                    }
-                });
-            }
-            {
-                let note_btn_c = note_card_btn.clone();
-                let folder_btn_c = folder_card_btn.clone();
-                let entry_c = name_entry.clone();
-                let def_n = default_note.clone();
-                let def_f = default_folder.clone();
-                folder_card_btn.connect_toggled(move |btn| {
-                    if btn.is_active() {
-                        folder_btn_c.add_css_class("suggested-action");
-                        note_btn_c.remove_css_class("suggested-action");
-                        if entry_c.text().as_str() == def_n || entry_c.text().trim().is_empty() {
-                            entry_c.set_text(&def_f);
-                            entry_c.select_region(0, -1);
-                        }
-                    }
-                });
-            }
-
-            // Ação de criar (botão ou Enter)
             {
                 let state_c = Rc::clone(&state);
                 let stack_c = stack.clone();
@@ -1144,15 +1579,12 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let refresh_c = Rc::clone(&refresh);
                 let dialog_c = dialog.clone();
                 let entry_c = name_entry.clone();
-                let is_note_btn = note_card_btn.clone();
-                let def_n = default_note;
-                let def_f = default_folder;
+                let def_name = default_name;
 
                 create_btn.connect_clicked(move |_| {
-                    let is_note = is_note_btn.is_active();
                     let raw_name = entry_c.text().trim().to_string();
                     let final_name = if raw_name.is_empty() {
-                        if is_note { def_n.clone() } else { def_f.clone() }
+                        def_name.clone()
                     } else {
                         raw_name
                     };
@@ -1189,7 +1621,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 create_btn_enter.emit_clicked();
             });
 
-            vbox.append(&cards_row);
+            {
+                let dialog_esc = dialog.clone();
+                let key_ctrl = gtk4::EventControllerKey::new();
+                key_ctrl.connect_key_pressed(move |_, key, _, _| {
+                    if key == gtk4::gdk::Key::Escape {
+                        dialog_esc.close();
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    gtk4::glib::Propagation::Proceed
+                });
+                dialog.add_controller(key_ctrl);
+            }
+
+            vbox.append(&prompt_label);
             vbox.append(&name_entry);
             vbox.append(&create_btn);
             dialog.set_child(Some(&vbox));
@@ -1200,11 +1645,15 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
 
     {
         let open = Rc::clone(&open_create_modal);
-        home_plus_btn.connect_clicked(move |_| open());
+        home_plus_btn.connect_clicked(move |_| open(true));
     }
     {
         let open = Rc::clone(&open_create_modal);
-        sidebar_new_btn.connect_clicked(move |_| open());
+        sidebar_new_note_btn.connect_clicked(move |_| open(true));
+    }
+    {
+        let open = Rc::clone(&open_create_modal);
+        sidebar_new_folder_btn.connect_clicked(move |_| open(false));
     }
 
     {
@@ -1240,9 +1689,125 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         });
     }
 
+
+    // --- Global Keyboard Shortcuts (Esc, F2, Delete, Ctrl+N, Ctrl+Shift+N) ---
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        let state_k = Rc::clone(&state);
+        let stack_k = stack.clone();
+        let open_create_k = Rc::clone(&open_create_modal);
+        let refresh_k = Rc::clone(&refresh_lists_impl);
+        let window_k = window.clone();
+        let title_entry_k = editor_title_entry.clone();
+        let buffer_k = editor_buffer.clone();
+
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            // Não intercepta digitação quando o foco está em um Entry ou TextView
+            let in_text_input = gtk4::prelude::GtkWindowExt::focus(&window_k)
+                .map(|w| w.is::<gtk4::Entry>() || w.is::<gtk4::TextView>())
+                .unwrap_or(false);
+
+            // Esc: volta das Configurações para o Editor
+            if key == gtk4::gdk::Key::Escape {
+                if stack_k.visible_child_name().as_deref() == Some("settings") {
+                    refresh_k();
+                    stack_k.set_visible_child_name("editor");
+                    return gtk4::glib::Propagation::Stop;
+                }
+                return gtk4::glib::Propagation::Proceed;
+            }
+
+            let shortcuts = state_k.borrow().config.shortcuts.clone();
+
+            // Nova nota / Nova pasta funcionam mesmo com foco no editor (pois usam Ctrl)
+            if key_matches_shortcut(key, mods, &shortcuts.new_note) {
+                open_create_k(true);
+                return gtk4::glib::Propagation::Stop;
+            }
+            if key_matches_shortcut(key, mods, &shortcuts.new_folder) {
+                open_create_k(false);
+                return gtk4::glib::Propagation::Stop;
+            }
+
+            // Delete e F2 só agem fora de campos de texto
+            if in_text_input {
+                return gtk4::glib::Propagation::Proceed;
+            }
+
+            if key_matches_shortcut(key, mods, &shortcuts.delete) {
+                let active_id = state_k.borrow().active_note.as_ref().map(|n| n.id.clone());
+                if let Some(nid) = active_id {
+                    let mut st = state_k.borrow_mut();
+                    if let Some(ref vault) = st.vault {
+                        let _ = vault.trash_note(&nid, now_unix());
+                    }
+                    st.active_note = None;
+                    drop(st);
+                    title_entry_k.set_text("");
+                    buffer_k.set_text("");
+                    refresh_k();
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+
+            if key_matches_shortcut(key, mods, &shortcuts.rename) {
+                let target = {
+                    let st = state_k.borrow();
+                    st.active_note.as_ref().and_then(|note| {
+                        st.sidebar_note_rows
+                            .get(&note.id)
+                            .map(|row| (note.id.clone(), note.title.clone(), row.clone()))
+                    })
+                };
+                if let Some((nid, current_title, row_n)) = target {
+                    let state_r = Rc::clone(&state_k);
+                    let refresh_r = Rc::clone(&refresh_k);
+                    let te_r = title_entry_k.clone();
+                    start_inline_rename(
+                        &row_n,
+                        &current_title,
+                        move |new_title| {
+                            let mut st = state_r.borrow_mut();
+                            let mut updated = None;
+                            if let Some(ref vault) = st.vault {
+                                if let Ok(mut n) = vault.load_note(&nid) {
+                                    n.title = new_title.clone();
+                                    n.updated_at = now_unix();
+                                    let _ = vault.save_note(&n);
+                                    updated = Some(n);
+                                }
+                            }
+                            if let Some(ref u) = updated {
+                                if st.active_note.as_ref().map(|a| a.id.as_str())
+                                    == Some(u.id.as_str())
+                                {
+                                    st.active_note = Some(u.clone());
+                                    te_r.set_text(&u.title);
+                                }
+                            }
+                            drop(st);
+                            refresh_r();
+                        },
+                        {
+                            let refresh_cancel = Rc::clone(&refresh_k);
+                            move || {
+                                refresh_cancel();
+                            }
+                        },
+                    );
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+
+            gtk4::glib::Propagation::Proceed
+        });
+
+        window.add_controller(key_ctrl);
+    }
+
     if state.borrow().vault.is_some() {
         refresh_lists_impl();
-        stack.set_visible_child_name(initial_page.unwrap_or("home"));
+        stack.set_visible_child_name(initial_page.unwrap_or("editor"));
     } else {
         stack.set_visible_child_name("onboarding");
     }

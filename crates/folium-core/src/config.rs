@@ -19,6 +19,49 @@ fn default_language() -> String {
     "en".to_string()
 }
 
+fn default_shortcut_rename() -> String {
+    "F2".to_string()
+}
+
+fn default_shortcut_delete() -> String {
+    "Delete".to_string()
+}
+
+fn default_shortcut_new_note() -> String {
+    "Ctrl+N".to_string()
+}
+
+fn default_shortcut_new_folder() -> String {
+    "Ctrl+Shift+N".to_string()
+}
+
+/// Customizable keyboard shortcuts stored in `config.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShortcutsConfig {
+    #[serde(default = "default_shortcut_rename")]
+    pub rename: String,
+
+    #[serde(default = "default_shortcut_delete")]
+    pub delete: String,
+
+    #[serde(default = "default_shortcut_new_note")]
+    pub new_note: String,
+
+    #[serde(default = "default_shortcut_new_folder")]
+    pub new_folder: String,
+}
+
+impl Default for ShortcutsConfig {
+    fn default() -> Self {
+        Self {
+            rename: default_shortcut_rename(),
+            delete: default_shortcut_delete(),
+            new_note: default_shortcut_new_note(),
+            new_folder: default_shortcut_new_folder(),
+        }
+    }
+}
+
 /// Persistent application configuration stored under the XDG config directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -32,6 +75,10 @@ pub struct AppConfig {
     /// UI locale code (`"en"` or `"pt-BR"`).
     #[serde(default = "default_language")]
     pub language: String,
+
+    /// User-configurable keyboard shortcuts.
+    #[serde(default)]
+    pub shortcuts: ShortcutsConfig,
 }
 
 impl Default for AppConfig {
@@ -40,6 +87,7 @@ impl Default for AppConfig {
             vault_path: None,
             theme: ThemeMode::default(),
             language: default_language(),
+            shortcuts: ShortcutsConfig::default(),
         }
     }
 }
@@ -87,6 +135,16 @@ impl AppConfig {
         config_path: &Path,
     ) -> Result<(), FoliumError> {
         self.language = language.into();
+        self.save_to(config_path)
+    }
+
+    /// Updates keyboard shortcuts and persists the config.
+    pub fn set_shortcuts(
+        &mut self,
+        shortcuts: ShortcutsConfig,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
+        self.shortcuts = shortcuts;
         self.save_to(config_path)
     }
 }

@@ -140,6 +140,44 @@ impl Vault {
         Ok(updated)
     }
 
+    /// Deletes a folder (and its subfolders) and moves contained notes to `.trash/`.
+    pub fn delete_folder(&self, folder_id: &str, now_unix: i64) -> Result<(), FoliumError> {
+        let folders = self.load_folders()?;
+        if !folders.iter().any(|f| f.id == folder_id) {
+            return Err(FoliumError::FolderNotFound(folder_id.to_string()));
+        }
+
+        // Coleta recursivamente a pasta alvo e todas as subpastas
+        let mut to_remove = vec![folder_id.to_string()];
+        let mut idx = 0;
+        while idx < to_remove.len() {
+            let cur = to_remove[idx].clone();
+            for f in &folders {
+                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_remove.contains(&f.id) {
+                    to_remove.push(f.id.clone());
+                }
+            }
+            idx += 1;
+        }
+
+        // Move para .trash/ as notas que estavam nessas pastas
+        for note in self.list_notes()? {
+            if let Some(ref fid) = note.folder_id {
+                if to_remove.contains(fid) {
+                    let _ = self.trash_note(&note.id, now_unix);
+                }
+            }
+        }
+
+        // Remove as pastas de folders.json
+        let remaining: Vec<Folder> = folders
+            .into_iter()
+            .filter(|f| !to_remove.contains(&f.id))
+            .collect();
+        self.save_folders(&remaining)?;
+        Ok(())
+    }
+
     // --- Trash ---
 
     /// Moves an active note into `.trash/` and sets `deleted_at`.
