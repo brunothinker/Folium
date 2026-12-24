@@ -1,0 +1,220 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::error::FoliumError;
+use crate::models::{Folder, Note};
+use crate::storage::{read_json, write_json_atomic};
+
+/// Local vault handle managing note, folder, and trash storage.
+#[derive(Debug, Clone)]
+pub struct Vault {
+    root: PathBuf,
+}
+
+impl Vault {
+    /// Opens a vault at `root` and ensures its directories exist.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, FoliumError> {
+        let vault = Self { root: root.into() };
+        vault.ensure_layout()?;
+        Ok(vault)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn notes_dir(&self) -> PathBuf {
+        self.root.join("notes")
+    }
+
+    pub fn trash_dir(&self) -> PathBuf {
+        self.root.join(".trash")
+    }
+
+    pub fn folders_path(&self) -> PathBuf {
+        self.root.join("folders.json")
+    }
+
+    fn note_path(&self, id: &str) -> PathBuf {
+        self.notes_dir().join(format!("{id}.json"))
+    }
+
+    fn trash_note_path(&self, id: &str) -> PathBuf {
+        self.trash_dir().join(format!("{id}.json"))
+    }
+
+    fn ensure_layout(&self) -> Result<(), FoliumError> {
+        for dir in [self.notes_dir(), self.trash_dir()] {
+            fs::create_dir_all(&dir).map_err(|source| FoliumError::Io { path: dir, source })?;
+        }
+        Ok(())
+    }
+
+    // --- Notes ---
+
+    /// Saves a note atomically inside `notes/<id>.json`.
+    pub fn save_note(&self, note: &Note) -> Result<(), FoliumError> {
+        write_json_atomic(&self.note_path(&note.id), note)
+    }
+
+    /// Loads a single active note by ID.
+    pub fn load_note(&self, id: &str) -> Result<Note, FoliumError> {
+        let path = self.note_path(id);
+        if !path.exists() {
+            return Err(FoliumError::NoteNotFound(id.to_string()));
+        }
+        read_json(&path)
+    }
+
+    /// Lists all active notes in `notes/`, sorted by `updated_at` descending.
+    pub fn list_notes(&self) -> Result<Vec<Note>, FoliumError> {
+        self.read_notes_from_dir(&self.notes_dir())
+    }
+
+    /// Moves a note to another virtual folder (`None` = vault root).
+    pub fn move_note_to_folder(
+        &self,
+        note_id: &str,
+        folder_id: Option<String>,
+        now_unix: i64,
+    ) -> Result<Note, FoliumError> {
+        if let Some(ref fid) = folder_id {
+            let folders = self.load_folders()?;
+            if !folders.iter().any(|f| &f.id == fid) {
+                return Err(FoliumError::FolderNotFound(fid.clone()));
+            }
+        }
+
+        let mut note = self.load_note(note_id)?;
+        note.folder_id = folder_id;
+        note.updated_at = now_unix;
+        self.save_note(&note)?;
+        Ok(note)
+    }
+
+    // --- Folders ---
+
+    /// Loads all virtual folders from `folders.json`.
+    pub fn load_folders(&self) -> Result<Vec<Folder>, FoliumError> {
+        let path = self.folders_path();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        read_json(&path)
+    }
+
+    /// Saves the full list of virtual folders atomically.
+    pub fn save_folders(&self, folders: &[Folder]) -> Result<(), FoliumError> {
+        write_json_atomic(&self.folders_path(), &folders)
+    }
+
+    /// Creates and persists a new virtual folder.
+    pub fn create_folder(
+        &self,
+        name: impl Into<String>,
+        parent_id: Option<String>,
+        now_unix: i64,
+    ) -> Result<Folder, FoliumError> {
+        let mut folders = self.load_folders()?;
+        let folder = Folder::new(name, parent_id, now_unix);
+        folders.push(folder.clone());
+        self.save_folders(&folders)?;
+        Ok(folder)
+    }
+
+    /// Renames an existing virtual folder.
+    pub fn rename_folder(
+        &self,
+        folder_id: &str,
+        new_name: impl Into<String>,
+    ) -> Result<Folder, FoliumError> {
+        let mut folders = self.load_folders()?;
+        let folder = folders
+            .iter_mut()
+            .find(|f| f.id == folder_id)
+            .ok_or_else(|| FoliumError::FolderNotFound(folder_id.to_string()))?;
+
+        folder.name = new_name.into();
+        let updated = folder.clone();
+        self.save_folders(&folders)?;
+        Ok(updated)
+    }
+
+    // --- Trash ---
+
+    /// Moves an active note into `.trash/` and sets `deleted_at`.
+    pub fn trash_note(&self, id: &str, now_unix: i64) -> Result<Note, FoliumError> {
+        let active_path = self.note_path(id);
+        let mut note = self.load_note(id)?;
+        note.deleted_at = Some(now_unix);
+        note.updated_at = now_unix;
+
+        write_json_atomic(&self.trash_note_path(id), &note)?;
+        fs::remove_file(&active_path).map_err(|source| FoliumError::Io {
+            path: active_path,
+            source,
+        })?;
+        Ok(note)
+    }
+
+    /// Restores a trashed note back into `notes/` and clears `deleted_at`.
+    pub fn restore_note(&self, id: &str, now_unix: i64) -> Result<Note, FoliumError> {
+        let trash_path = self.trash_note_path(id);
+        if !trash_path.exists() {
+            return Err(FoliumError::NoteNotFound(id.to_string()));
+        }
+
+        let mut note: Note = read_json(&trash_path)?;
+        note.deleted_at = None;
+        note.updated_at = now_unix;
+
+        self.save_note(&note)?;
+        fs::remove_file(&trash_path).map_err(|source| FoliumError::Io {
+            path: trash_path,
+            source,
+        })?;
+        Ok(note)
+    }
+
+    /// Permanently deletes a note from `.trash/`.
+    pub fn delete_trashed_note(&self, id: &str) -> Result<(), FoliumError> {
+        let trash_path = self.trash_note_path(id);
+        if !trash_path.exists() {
+            return Err(FoliumError::NoteNotFound(id.to_string()));
+        }
+
+        fs::remove_file(&trash_path).map_err(|source| FoliumError::Io {
+            path: trash_path,
+            source,
+        })?;
+        Ok(())
+    }
+
+    /// Lists all notes currently in `.trash/`, sorted by `updated_at` descending.
+    pub fn list_trashed_notes(&self) -> Result<Vec<Note>, FoliumError> {
+        self.read_notes_from_dir(&self.trash_dir())
+    }
+
+    fn read_notes_from_dir(&self, dir: &Path) -> Result<Vec<Note>, FoliumError> {
+        let mut notes = Vec::new();
+
+        for entry in fs::read_dir(dir).map_err(|source| FoliumError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })? {
+            let path = entry
+                .map_err(|source| FoliumError::Io {
+                    path: dir.to_path_buf(),
+                    source,
+                })?
+                .path();
+
+            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+                notes.push(read_json::<Note>(&path)?);
+            }
+        }
+
+        notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(notes)
+    }
+}

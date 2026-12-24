@@ -1,0 +1,73 @@
+use std::fs;
+use std::path::PathBuf;
+
+use folium_core::{Block, Note, Span, TextAlign, Vault};
+use uuid::Uuid;
+
+fn temp_vault_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("folium-test-{}", Uuid::new_v4()))
+}
+
+#[test]
+fn full_vault_lifecycle() {
+    let root = temp_vault_dir();
+    let vault = Vault::open(&root).expect("failed to open vault");
+
+    // Create and save note
+    let mut note = Note::new("First Note", 1_700_000_000);
+    note.blocks.push(Block::Paragraph {
+        align: TextAlign::Left,
+        spans: vec![Span {
+            text: "Hello Folium".to_string(),
+            bold: true,
+            ..Default::default()
+        }],
+    });
+    vault.save_note(&note).expect("failed to save note");
+
+    let loaded = vault.load_note(&note.id).expect("failed to load note");
+    assert_eq!(loaded.title, "First Note");
+    assert_eq!(vault.list_notes().unwrap().len(), 1);
+
+    // Create folder, rename it, and move note into it
+    let folder = vault
+        .create_folder("Work", None, 1_700_000_010)
+        .expect("failed to create folder");
+    let renamed = vault
+        .rename_folder(&folder.id, "Projects")
+        .expect("failed to rename folder");
+    assert_eq!(renamed.name, "Projects");
+
+    let moved = vault
+        .move_note_to_folder(&note.id, Some(folder.id.clone()), 1_700_000_020)
+        .expect("failed to move note");
+    assert_eq!(moved.folder_id.as_deref(), Some(folder.id.as_str()));
+
+    // Trash note
+    let trashed = vault
+        .trash_note(&note.id, 1_700_000_030)
+        .expect("failed to trash note");
+    assert_eq!(trashed.deleted_at, Some(1_700_000_030));
+    assert!(vault.list_notes().unwrap().is_empty());
+    assert_eq!(vault.list_trashed_notes().unwrap().len(), 1);
+
+    // Restore note
+    let restored = vault
+        .restore_note(&note.id, 1_700_000_040)
+        .expect("failed to restore note");
+    assert_eq!(restored.deleted_at, None);
+    assert_eq!(vault.list_notes().unwrap().len(), 1);
+    assert!(vault.list_trashed_notes().unwrap().is_empty());
+
+    // Trash and delete permanently
+    vault
+        .trash_note(&note.id, 1_700_000_050)
+        .expect("failed to trash note again");
+    vault
+        .delete_trashed_note(&note.id)
+        .expect("failed to permanently delete note");
+    assert!(vault.list_trashed_notes().unwrap().is_empty());
+
+    // Cleanup temporary directory
+    let _ = fs::remove_dir_all(&root);
+}

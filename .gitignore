@@ -1,0 +1,30 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Flatpak / Packaging
+/build-dir/
+/.flatpak-builder/
+/repo/
+*.flatpak
+
+# Logs & temp files
+*.log
+*.tmp
+*.swp
+*.swo
+
+# Environment & local config
+.env
+.env.*
+!.env.example
+
+# IDEs & editors
+.vscode/
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
