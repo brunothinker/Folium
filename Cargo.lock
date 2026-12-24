@@ -113,6 +113,7 @@ dependencies = [
  "folium-core",
  "gtk4",
  "libadwaita",
+ "serde_json",
 ]
 
 [[package]]

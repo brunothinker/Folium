@@ -1,3 +1,13 @@
+mod i18n;
+mod window;
+
+use adw::prelude::*;
+use libadwaita as adw;
+
+const APP_ID: &str = "io.github.brunothinker.Folium";
+
 fn main() {
-    println!("Hello, world!");
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_activate(window::build_ui);
+    app.run();
 }

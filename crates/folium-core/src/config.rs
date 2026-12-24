@@ -15,8 +15,12 @@ pub enum ThemeMode {
     Dark,
 }
 
+fn default_language() -> String {
+    "en".to_string()
+}
+
 /// Persistent application configuration stored under the XDG config directory.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
     /// Active vault directory. `None` triggers first-run vault selection.
     #[serde(default)]
@@ -24,6 +28,20 @@ pub struct AppConfig {
 
     #[serde(default)]
     pub theme: ThemeMode,
+
+    /// UI locale code (`"en"` or `"pt-BR"`).
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            vault_path: None,
+            theme: ThemeMode::default(),
+            language: default_language(),
+        }
+    }
 }
 
 impl AppConfig {
@@ -53,8 +71,22 @@ impl AppConfig {
     }
 
     /// Updates the active vault directory and persists the config.
-    pub fn set_vault(&mut self, path: impl Into<PathBuf>, config_path: &Path) -> Result<(), FoliumError> {
+    pub fn set_vault(
+        &mut self,
+        path: impl Into<PathBuf>,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
         self.vault_path = Some(path.into());
+        self.save_to(config_path)
+    }
+
+    /// Updates the UI language code and persists the config.
+    pub fn set_language(
+        &mut self,
+        language: impl Into<String>,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
+        self.language = language.into();
         self.save_to(config_path)
     }
 }
