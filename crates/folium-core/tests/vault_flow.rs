@@ -71,3 +71,75 @@ fn full_vault_lifecycle() {
     // Cleanup temporary directory
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn folder_trash_and_restore_preserves_hierarchy() {
+    let root = temp_vault_dir();
+    let vault = Vault::open(&root).expect("failed to open vault");
+
+    let parent = vault
+        .create_folder("Parent", None, 1_700_000_000)
+        .expect("failed to create parent folder");
+    let child = vault
+        .create_folder("Child", Some(parent.id.clone()), 1_700_000_010)
+        .expect("failed to create child folder");
+
+    let mut note = Note::new("Nested Note", 1_700_000_020);
+    note.folder_id = Some(child.id.clone());
+    vault.save_note(&note).expect("failed to save nested note");
+
+    // Deleting parent folder moves child folder and nested note to .trash/
+    vault
+        .delete_folder(&parent.id, 1_700_000_030)
+        .expect("failed to delete parent folder");
+    assert!(vault.load_folders().unwrap().is_empty());
+    assert!(vault.list_notes().unwrap().is_empty());
+    assert_eq!(vault.list_trashed_folders().unwrap().len(), 2);
+    assert_eq!(vault.list_trashed_notes().unwrap().len(), 1);
+
+    // Restoring parent folder restores child folder and preserves folder_id on the note
+    vault
+        .restore_folder(&parent.id, 1_700_000_040)
+        .expect("failed to restore parent folder");
+    assert_eq!(vault.load_folders().unwrap().len(), 2);
+    assert!(vault.list_trashed_folders().unwrap().is_empty());
+    assert!(vault.list_trashed_notes().unwrap().is_empty());
+
+    let restored_note = vault.load_note(&note.id).expect("failed to load restored note");
+    assert_eq!(restored_note.folder_id.as_deref(), Some(child.id.as_str()));
+    assert_eq!(restored_note.deleted_at, None);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn config_persistence_roundtrip() {
+    use folium_core::{AppConfig, ShortcutsConfig};
+
+    let dir = temp_vault_dir();
+    let cfg_path = dir.join("config.json");
+    let vault_path = dir.join("vault");
+
+    let mut cfg = AppConfig::load_from(&cfg_path).expect("failed to load default config");
+    assert_eq!(cfg.shortcuts.save_note, "Ctrl+S");
+
+    cfg.set_vault(vault_path.clone(), &cfg_path)
+        .expect("failed to set vault");
+    cfg.set_language("pt-BR", &cfg_path)
+        .expect("failed to set language");
+    cfg.set_shortcuts(
+        ShortcutsConfig {
+            save_note: "Ctrl+Alt+S".to_string(),
+            ..ShortcutsConfig::default()
+        },
+        &cfg_path,
+    )
+    .expect("failed to set shortcuts");
+
+    let reloaded = AppConfig::load_from(&cfg_path).expect("failed to reload config");
+    assert_eq!(reloaded.vault_path, Some(vault_path));
+    assert_eq!(reloaded.language, "pt-BR");
+    assert_eq!(reloaded.shortcuts.save_note, "Ctrl+Alt+S");
+
+    let _ = fs::remove_dir_all(&dir);
+}

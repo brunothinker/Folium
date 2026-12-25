@@ -147,7 +147,7 @@ impl Vault {
             return Err(FoliumError::FolderNotFound(folder_id.to_string()));
         }
 
-        // Coleta recursivamente a pasta alvo e todas as subpastas
+        // Collect the target folder and all descendants.
         let mut to_remove = vec![folder_id.to_string()];
         let mut idx = 0;
         while idx < to_remove.len() {
@@ -160,7 +160,16 @@ impl Vault {
             idx += 1;
         }
 
-        // Move para .trash/ as notas que estavam nessas pastas
+        // Persist removed folders in `.trash/folders.json`.
+        let mut trashed_folders = self.list_trashed_folders().unwrap_or_default();
+        for f in &folders {
+            if to_remove.contains(&f.id) && !trashed_folders.iter().any(|tf| tf.id == f.id) {
+                trashed_folders.push(f.clone());
+            }
+        }
+        write_json_atomic(&self.trash_folders_path(), &trashed_folders)?;
+
+        // Trash notes belonging to removed folders, preserving `folder_id`.
         for note in self.list_notes()? {
             if let Some(ref fid) = note.folder_id {
                 if to_remove.contains(fid) {
@@ -169,7 +178,7 @@ impl Vault {
             }
         }
 
-        // Remove as pastas de folders.json
+        // Remove deleted folders from `folders.json`.
         let remaining: Vec<Folder> = folders
             .into_iter()
             .filter(|f| !to_remove.contains(&f.id))
@@ -203,6 +212,7 @@ impl Vault {
         }
 
         let mut note: Note = read_json(&trash_path)?;
+        note.folder_id = None;
         note.deleted_at = None;
         note.updated_at = now_unix;
 
@@ -233,6 +243,110 @@ impl Vault {
         self.read_notes_from_dir(&self.trash_dir())
     }
 
+    fn trash_folders_path(&self) -> PathBuf {
+        self.trash_dir().join("folders.json")
+    }
+
+    /// Lists all folders currently in `.trash/folders.json`.
+    pub fn list_trashed_folders(&self) -> Result<Vec<Folder>, FoliumError> {
+        let path = self.trash_folders_path();
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        read_json(&path)
+    }
+
+    /// Restores a folder (and its subfolders and notes) from `.trash/`.
+    pub fn restore_folder(&self, folder_id: &str, now_unix: i64) -> Result<(), FoliumError> {
+        let trashed_folders = self.list_trashed_folders()?;
+        if !trashed_folders.iter().any(|f| f.id == folder_id) {
+            return Err(FoliumError::FolderNotFound(folder_id.to_string()));
+        }
+
+        let mut to_restore = vec![folder_id.to_string()];
+        let mut idx = 0;
+        while idx < to_restore.len() {
+            let cur = to_restore[idx].clone();
+            for f in &trashed_folders {
+                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_restore.contains(&f.id) {
+                    to_restore.push(f.id.clone());
+                }
+            }
+            idx += 1;
+        }
+
+        // Restore folders into `folders.json`.
+        let mut active_folders = self.load_folders()?;
+        for f in &trashed_folders {
+            if to_restore.contains(&f.id) && !active_folders.iter().any(|af| af.id == f.id) {
+                active_folders.push(f.clone());
+            }
+        }
+        self.save_folders(&active_folders)?;
+
+        // Restore notes belonging to restored folders, preserving `folder_id`.
+        for mut note in self.list_trashed_notes()? {
+            if let Some(ref fid) = note.folder_id {
+                if to_restore.contains(fid) {
+                    let trash_path = self.trash_note_path(&note.id);
+                    note.deleted_at = None;
+                    note.updated_at = now_unix;
+                    self.save_note(&note)?;
+                    if trash_path.exists() {
+                        let _ = fs::remove_file(&trash_path);
+                    }
+                }
+            }
+        }
+
+        let remaining: Vec<Folder> = trashed_folders
+            .into_iter()
+            .filter(|f| !to_restore.contains(&f.id))
+            .collect();
+        write_json_atomic(&self.trash_folders_path(), &remaining)?;
+        Ok(())
+    }
+
+    /// Permanently deletes a folder (and its subfolders and notes) from `.trash/`.
+    pub fn delete_trashed_folder(&self, folder_id: &str) -> Result<(), FoliumError> {
+        let trashed_folders = self.list_trashed_folders()?;
+        let mut to_remove = vec![folder_id.to_string()];
+        let mut idx = 0;
+        while idx < to_remove.len() {
+            let cur = to_remove[idx].clone();
+            for f in &trashed_folders {
+                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_remove.contains(&f.id) {
+                    to_remove.push(f.id.clone());
+                }
+            }
+            idx += 1;
+        }
+
+        for note in self.list_trashed_notes()? {
+            if let Some(ref fid) = note.folder_id {
+                if to_remove.contains(fid) {
+                    let _ = self.delete_trashed_note(&note.id);
+                }
+            }
+        }
+
+        let remaining: Vec<Folder> = trashed_folders
+            .into_iter()
+            .filter(|f| !to_remove.contains(&f.id))
+            .collect();
+        write_json_atomic(&self.trash_folders_path(), &remaining)?;
+        Ok(())
+    }
+
+    /// Empties all folders metadata from `.trash/folders.json`.
+    pub fn clear_trashed_folders(&self) -> Result<(), FoliumError> {
+        let path = self.trash_folders_path();
+        if path.exists() {
+            fs::remove_file(&path).map_err(|source| FoliumError::Io { path, source })?;
+        }
+        Ok(())
+    }
+
     fn read_notes_from_dir(&self, dir: &Path) -> Result<Vec<Note>, FoliumError> {
         let mut notes = Vec::new();
 
@@ -247,7 +361,8 @@ impl Vault {
                 })?
                 .path();
 
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+            if path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                && path.file_name().and_then(|n| n.to_str()) != Some("folders.json") {
                 notes.push(read_json::<Note>(&path)?);
             }
         }

@@ -1,0 +1,622 @@
+use folium_core::{Block, Span, TextAlign};
+use gtk4::glib::translate::IntoGlib;
+use gtk4::pango;
+use gtk4::prelude::*;
+use gtk4::{Justification, TextBuffer, TextIter, TextTag, TextTagTable};
+
+/// Initializes static tags in the editor `TextTagTable`.
+/// Dynamic tags (`size:N`, `fg:#RRGGBB`, `bg:#RRGGBB`) are created on demand.
+pub fn init_tag_table(table: &TextTagTable) {
+    let ensure = |tag: TextTag| {
+        if let Some(name) = tag.name() {
+            if table.lookup(&name).is_none() {
+                table.add(&tag);
+            }
+        }
+    };
+
+    ensure(
+        TextTag::builder()
+            .name("bold")
+            .weight(pango::Weight::Bold.into_glib())
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("italic")
+            .style(pango::Style::Italic)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("underline")
+            .underline(pango::Underline::Single)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("strikethrough")
+            .strikethrough(true)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("align:center")
+            .justification(Justification::Center)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("align:right")
+            .justification(Justification::Right)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("align:justify")
+            .justification(Justification::Fill)
+            .build(),
+    );
+}
+
+fn ensure_size_tag(table: &TextTagTable, points: f64) -> TextTag {
+    let clean = format!("{points:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+    let name = format!("size:{clean}");
+    if let Some(existing) = table.lookup(&name) {
+        return existing;
+    }
+    let tag = TextTag::builder()
+        .name(&name)
+        .size_points(points)
+        .build();
+    table.add(&tag);
+    tag
+}
+
+fn ensure_fg_tag(table: &TextTagTable, hex: &str) -> TextTag {
+    let name = format!("fg:{hex}");
+    if let Some(existing) = table.lookup(&name) {
+        return existing;
+    }
+    let tag = TextTag::builder().name(&name).foreground(hex).build();
+    table.add(&tag);
+    tag
+}
+
+fn ensure_bg_tag(table: &TextTagTable, hex: &str) -> TextTag {
+    let name = format!("bg:{hex}");
+    if let Some(existing) = table.lookup(&name) {
+        return existing;
+    }
+    let tag = TextTag::builder().name(&name).background(hex).build();
+    table.add(&tag);
+    tag
+}
+
+fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter, prefix: &str) {
+    let table = buffer.tag_table();
+    let mut to_remove = Vec::new();
+    table.foreach(|tag| {
+        if let Some(name) = tag.name() {
+            if name.starts_with(prefix) {
+                to_remove.push(tag.clone());
+            }
+        }
+    });
+    for tag in to_remove {
+        buffer.remove_tag(&tag, start, end);
+    }
+}
+
+/// Toggles an inline tag (`bold`, `italic`, `underline`, `strikethrough`) on the current selection.
+pub fn toggle_inline_tag(buffer: &TextBuffer, tag_name: &str) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    let Some(tag) = buffer.tag_table().lookup(tag_name) else {
+        return;
+    };
+
+    if start.has_tag(&tag) {
+        buffer.remove_tag(&tag, &start, &end);
+    } else {
+        buffer.apply_tag(&tag, &start, &end);
+    }
+}
+
+/// Applies a numeric font size (`size:N`), replacing any previous `size:*` tag.
+pub fn apply_font_size(buffer: &TextBuffer, points: f64) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    apply_font_size_range(buffer, &start, &end, points);
+}
+
+/// Applies a font size over an explicit range, keeping leading checklist markers aligned.
+pub fn apply_font_size_range(buffer: &TextBuffer, start: &TextIter, end: &TextIter, points: f64) {
+    remove_tags_with_prefix(buffer, start, end, "size:");
+    let tag = ensure_size_tag(&buffer.tag_table(), points);
+    buffer.apply_tag(&tag, start, end);
+
+    let start_line = start.line();
+    let end_line = end.line();
+    for line in start_line..=end_line {
+        let Some(line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = line_start;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let line_text = buffer.text(&line_start, &line_end, false);
+        if line_text.starts_with("☐ ") || line_text.starts_with("☑ ") {
+            let mut prefix_end = line_start;
+            prefix_end.forward_chars(2);
+            remove_tags_with_prefix(buffer, &line_start, &prefix_end, "size:");
+            buffer.apply_tag(&tag, &line_start, &prefix_end);
+        }
+    }
+}
+
+/// Applies foreground color (`fg:#RRGGBB`), replacing any previous `fg:*` tag.
+pub fn apply_foreground(buffer: &TextBuffer, hex: &str) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    remove_tags_with_prefix(buffer, &start, &end, "fg:");
+    let tag = ensure_fg_tag(&buffer.tag_table(), hex);
+    buffer.apply_tag(&tag, &start, &end);
+}
+
+/// Applies highlight color (`bg:#RRGGBB`), replacing any previous `bg:*` tag.
+pub fn apply_background(buffer: &TextBuffer, hex: &str) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    remove_tags_with_prefix(buffer, &start, &end, "bg:");
+    let tag = ensure_bg_tag(&buffer.tag_table(), hex);
+    buffer.apply_tag(&tag, &start, &end);
+}
+
+/// Removes all tags matching `prefix` from the current selection.
+pub fn clear_color(buffer: &TextBuffer, prefix: &str) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    remove_tags_with_prefix(buffer, &start, &end, prefix);
+}
+
+/// Applies paragraph alignment to selected lines or the cursor line.
+pub fn apply_alignment(buffer: &TextBuffer, align: TextAlign) {
+    let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    start.set_line_offset(0);
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+
+    remove_tags_with_prefix(buffer, &start, &end, "align:");
+
+    let tag_name = match align {
+        TextAlign::Left => return,
+        TextAlign::Center => "align:center",
+        TextAlign::Right => "align:right",
+        TextAlign::Justify => "align:justify",
+    };
+
+    if let Some(tag) = buffer.tag_table().lookup(tag_name) {
+        buffer.apply_tag(&tag, &start, &end);
+    }
+}
+
+/// Toggles a list prefix on selected lines or the cursor line.
+pub fn toggle_list_prefix(buffer: &TextBuffer, prefix: &str) {
+    let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    let start_line = start.line();
+    let end_line = end.line();
+
+    buffer.begin_user_action();
+    for line in start_line..=end_line {
+        let Some(mut line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = line_start;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let line_text = buffer.text(&line_start, &line_end, false);
+        if line_text.starts_with(prefix) {
+            let mut prefix_end = line_start;
+            prefix_end.forward_chars(prefix.chars().count() as i32);
+            buffer.delete(&mut line_start, &mut prefix_end);
+        } else {
+            buffer.insert(&mut line_start, prefix);
+        }
+    }
+    buffer.end_user_action();
+}
+
+/// Toggles `☐` / `☑` when `iter` is over a checklist marker at line start.
+pub fn toggle_checkbox_at_iter(buffer: &TextBuffer, iter: &TextIter) -> bool {
+    let line = iter.line();
+    let Some(mut line_start) = buffer.iter_at_line(line) else {
+        return false;
+    };
+    let mut line_end = line_start;
+    if !line_end.ends_line() {
+        line_end.forward_to_line_end();
+    }
+    let line_text = buffer.text(&line_start, &line_end, false);
+
+    // Only toggle within the leading checkbox marker.
+    if iter.line_offset() > 2 {
+        return false;
+    }
+
+    let replacement = if line_text.starts_with("☐ ") {
+        Some("☑ ")
+    } else if line_text.starts_with("☑ ") {
+        Some("☐ ")
+    } else {
+        None
+    };
+
+    if let Some(new_prefix) = replacement {
+        let mut size_tags = Vec::new();
+        for tag in line_start.tags() {
+            if let Some(name) = tag.name() {
+                if name.starts_with("size:") {
+                    size_tags.push(tag.clone());
+                }
+            }
+        }
+        let mut prefix_end = line_start;
+        prefix_end.forward_chars(2);
+        buffer.begin_user_action();
+        let insert_offset = line_start.offset();
+        buffer.delete(&mut line_start, &mut prefix_end);
+        buffer.insert(&mut line_start, new_prefix);
+        let new_start = buffer.iter_at_offset(insert_offset);
+        let mut new_end = new_start;
+        new_end.forward_chars(2);
+        for tag in size_tags {
+            buffer.apply_tag(&tag, &new_start, &new_end);
+        }
+        buffer.end_user_action();
+        return true;
+    }
+    false
+}
+
+/// Strips a numeric list prefix (e.g. `12. `) and returns the remaining text.
+fn strip_numbered_prefix(text: &str) -> Option<&str> {
+    let dot_pos = text.find(". ")?;
+    let num_part = &text[..dot_pos];
+    if !num_part.is_empty() && num_part.chars().all(|c| c.is_ascii_digit()) {
+        Some(&text[dot_pos + 2..])
+    } else {
+        None
+    }
+}
+
+/// Toggles an incremental numbered list on selected lines or the cursor line.
+pub fn toggle_numbered_list(buffer: &TextBuffer) {
+    let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    let start_line = start.line();
+    let end_line = end.line();
+
+    let mut all_numbered = true;
+    for line in start_line..=end_line {
+        let Some(line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = line_start;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let line_text = buffer.text(&line_start, &line_end, false);
+        if strip_numbered_prefix(&line_text).is_none() {
+            all_numbered = false;
+            break;
+        }
+    }
+
+    buffer.begin_user_action();
+    if all_numbered {
+        for line in start_line..=end_line {
+            let Some(mut line_start) = buffer.iter_at_line(line) else {
+                continue;
+            };
+            let mut line_end = line_start;
+            if !line_end.ends_line() {
+                line_end.forward_to_line_end();
+            }
+            let line_text = buffer.text(&line_start, &line_end, false);
+            if let Some(rest) = strip_numbered_prefix(&line_text) {
+                let prefix_len = line_text.chars().count() - rest.chars().count();
+                let mut prefix_end = line_start;
+                prefix_end.forward_chars(prefix_len as i32);
+                buffer.delete(&mut line_start, &mut prefix_end);
+            }
+        }
+    } else {
+        let mut next_num = 1usize;
+        if start_line > 0 {
+            if let Some(prev_start) = buffer.iter_at_line(start_line - 1) {
+                let mut prev_end = prev_start;
+                if !prev_end.ends_line() {
+                    prev_end.forward_to_line_end();
+                }
+                let prev_text = buffer.text(&prev_start, &prev_end, false);
+                if let Some(dot_pos) = prev_text.find(". ") {
+                    if let Ok(n) = prev_text[..dot_pos].parse::<usize>() {
+                        next_num = n + 1;
+                    }
+                }
+            }
+        }
+
+        for line in start_line..=end_line {
+            let Some(mut line_start) = buffer.iter_at_line(line) else {
+                continue;
+            };
+            let mut line_end = line_start;
+            if !line_end.ends_line() {
+                line_end.forward_to_line_end();
+            }
+            let line_text = buffer.text(&line_start, &line_end, false);
+
+            if let Some(rest) = strip_numbered_prefix(&line_text) {
+                let prefix_len = line_text.chars().count() - rest.chars().count();
+                let mut prefix_end = line_start;
+                prefix_end.forward_chars(prefix_len as i32);
+                buffer.delete(&mut line_start, &mut prefix_end);
+            }
+            let prefix = format!("{next_num}. ");
+            buffer.insert(&mut line_start, &prefix);
+            next_num += 1;
+        }
+    }
+    buffer.end_user_action();
+}
+
+/// Loads `Block` entries into the `TextBuffer`, preserving inline styles and alignment.
+pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
+    buffer.set_text("");
+    let table = buffer.tag_table();
+
+    let mut iter = buffer.start_iter();
+    let mut num_index = 1usize;
+    for (idx, block) in blocks.iter().enumerate() {
+        if idx > 0 {
+            buffer.insert(&mut iter, "\n");
+        }
+        let line_start_offset = iter.offset();
+
+        if !matches!(block, Block::NumberedItem { .. }) {
+            num_index = 1;
+        }
+
+        match block {
+            Block::Paragraph { align, spans } => {
+                insert_spans(buffer, &mut iter, spans);
+                let line_start = buffer.iter_at_offset(line_start_offset);
+                let align_tag = match align {
+                    TextAlign::Left => None,
+                    TextAlign::Center => table.lookup("align:center"),
+                    TextAlign::Right => table.lookup("align:right"),
+                    TextAlign::Justify => table.lookup("align:justify"),
+                };
+                if let Some(tag) = align_tag {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
+            }
+            Block::Heading { align, spans, .. } => {
+                insert_spans(buffer, &mut iter, spans);
+                let line_start = buffer.iter_at_offset(line_start_offset);
+                let align_tag = match align {
+                    TextAlign::Left => None,
+                    TextAlign::Center => table.lookup("align:center"),
+                    TextAlign::Right => table.lookup("align:right"),
+                    TextAlign::Justify => table.lookup("align:justify"),
+                };
+                if let Some(tag) = align_tag {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
+            }
+            Block::BulletItem { spans } => {
+                buffer.insert(&mut iter, "• ");
+                insert_spans(buffer, &mut iter, spans);
+            }
+            Block::NumberedItem { spans } => {
+                buffer.insert(&mut iter, &format!("{num_index}. "));
+                num_index += 1;
+                insert_spans(buffer, &mut iter, spans);
+            }
+            Block::ChecklistItem { checked, spans } => {
+                buffer.insert(&mut iter, if *checked { "☑ " } else { "☐ " });
+                insert_spans(buffer, &mut iter, spans);
+            }
+            Block::Quote { spans } => {
+                insert_spans(buffer, &mut iter, spans);
+            }
+            Block::Code { code, .. } => {
+                buffer.insert(&mut iter, code);
+            }
+            Block::Divider | Block::Image { .. } => {}
+        }
+    }
+}
+
+fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
+    let table = buffer.tag_table();
+    for span in spans {
+        let start_offset = iter.offset();
+        buffer.insert(iter, &span.text);
+        let start = buffer.iter_at_offset(start_offset);
+
+        if span.bold {
+            if let Some(tag) = table.lookup("bold") {
+                buffer.apply_tag(&tag, &start, iter);
+            }
+        }
+        if span.italic {
+            if let Some(tag) = table.lookup("italic") {
+                buffer.apply_tag(&tag, &start, iter);
+            }
+        }
+        if span.underline {
+            if let Some(tag) = table.lookup("underline") {
+                buffer.apply_tag(&tag, &start, iter);
+            }
+        }
+        if span.strikethrough {
+            if let Some(tag) = table.lookup("strikethrough") {
+                buffer.apply_tag(&tag, &start, iter);
+            }
+        }
+        if let Some(size) = span.font_size {
+            let tag = ensure_size_tag(&table, size as f64);
+            buffer.apply_tag(&tag, &start, iter);
+        }
+        if let Some(ref color) = span.color {
+            let tag = ensure_fg_tag(&table, color);
+            buffer.apply_tag(&tag, &start, iter);
+        }
+        if let Some(ref highlight) = span.highlight {
+            let tag = ensure_bg_tag(&table, highlight);
+            buffer.apply_tag(&tag, &start, iter);
+        }
+    }
+}
+
+fn span_style_from_iter(iter: &TextIter) -> Span {
+    let mut span = Span::default();
+    for tag in iter.tags() {
+        let Some(name) = tag.name() else {
+            continue;
+        };
+        match name.as_str() {
+            "bold" => span.bold = true,
+            "italic" => span.italic = true,
+            "underline" => span.underline = true,
+            "strikethrough" => span.strikethrough = true,
+            n if n.starts_with("size:") => {
+                if let Ok(pts) = n["size:".len()..].parse::<u8>() {
+                    span.font_size = Some(pts);
+                }
+            }
+            n if n.starts_with("fg:") => {
+                span.color = Some(n["fg:".len()..].to_string());
+            }
+            n if n.starts_with("bg:") => {
+                span.highlight = Some(n["bg:".len()..].to_string());
+            }
+            _ => {}
+        }
+    }
+    span
+}
+
+fn align_from_iter(iter: &TextIter) -> TextAlign {
+    for tag in iter.tags() {
+        let Some(name) = tag.name() else {
+            continue;
+        };
+        match name.as_str() {
+            "align:center" => return TextAlign::Center,
+            "align:right" => return TextAlign::Right,
+            "align:justify" => return TextAlign::Justify,
+            _ => {}
+        }
+    }
+    TextAlign::Left
+}
+
+/// Serializes the `TextBuffer` into `Vec<Block>` using tag-toggle line sweeps.
+pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let line_count = buffer.line_count();
+
+    for line in 0..line_count {
+        let Some(mut cur) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = cur;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+
+        let align = align_from_iter(&cur);
+        let mut spans: Vec<Span> = Vec::new();
+
+        if cur.offset() == line_end.offset() {
+            spans.push(Span::default());
+        } else {
+            while cur.offset() < line_end.offset() {
+                let mut next = cur;
+                if !next.forward_to_tag_toggle(None::<&TextTag>) || next.offset() > line_end.offset() {
+                    next = line_end;
+                }
+                let text = buffer.text(&cur, &next, false).to_string();
+                if !text.is_empty() {
+                    let mut seg = span_style_from_iter(&cur);
+                    seg.text = text;
+                    // Merge adjacent spans with identical styles.
+                    if let Some(prev) = spans.last_mut() {
+                        if prev.bold == seg.bold
+                            && prev.italic == seg.italic
+                            && prev.underline == seg.underline
+                            && prev.strikethrough == seg.strikethrough
+                            && prev.color == seg.color
+                            && prev.highlight == seg.highlight
+                            && prev.font_size == seg.font_size
+                            && prev.link == seg.link
+                        {
+                            prev.text.push_str(&seg.text);
+                        } else {
+                            spans.push(seg);
+                        }
+                    } else {
+                        spans.push(seg);
+                    }
+                }
+                cur = next;
+            }
+        }
+
+        // Detect list prefixes on the first span.
+        let first_text = spans.first().map(|s| s.text.as_str()).unwrap_or("");
+        if let Some(stripped) = first_text.strip_prefix("• ") {
+            spans[0].text = stripped.to_string();
+            blocks.push(Block::BulletItem { spans });
+        } else if let Some(stripped) = strip_numbered_prefix(first_text) {
+            spans[0].text = stripped.to_string();
+            blocks.push(Block::NumberedItem { spans });
+        } else if let Some(stripped) = first_text.strip_prefix("☑ ") {
+            spans[0].text = stripped.to_string();
+            blocks.push(Block::ChecklistItem {
+                checked: true,
+                spans,
+            });
+        } else if let Some(stripped) = first_text.strip_prefix("☐ ") {
+            spans[0].text = stripped.to_string();
+            blocks.push(Block::ChecklistItem {
+                checked: false,
+                spans,
+            });
+        } else {
+            blocks.push(Block::Paragraph { align, spans });
+        }
+    }
+
+    blocks
+}

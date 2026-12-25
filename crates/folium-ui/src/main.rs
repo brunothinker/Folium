@@ -1,3 +1,4 @@
+mod buffer_adapter;
 mod i18n;
 mod window;
 
