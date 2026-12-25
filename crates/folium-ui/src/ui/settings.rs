@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use folium_core::{AutoSaveMode, ShortcutsConfig};
+use folium_core::{AutoSaveMode, ShortcutsConfig, ThemeMode};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -161,6 +161,68 @@ pub fn build_settings_view(
             let _ = s.config.set_auto_save_delay_ms(ms, &cfg_path);
         });
     }
+
+    let appearance_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.appearance_title"))
+        .build();
+    let theme_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.theme_title"))
+        .subtitle(i18n.t("settings.theme_subtitle"))
+        .build();
+    let theme_dropdown = gtk4::DropDown::from_strings(&[
+        i18n.t("settings.theme_system"),
+        i18n.t("settings.theme_light"),
+        i18n.t("settings.theme_dark"),
+    ]);
+    theme_dropdown.set_valign(gtk4::Align::Center);
+    let init_theme_idx = match state.borrow().config.theme {
+        ThemeMode::System => 0,
+        ThemeMode::Light => 1,
+        ThemeMode::Dark => 2,
+    };
+    theme_dropdown.set_selected(init_theme_idx);
+    {
+        let st = Rc::clone(state);
+        theme_dropdown.connect_selected_notify(move |dd| {
+            let mode = match dd.selected() {
+                1 => ThemeMode::Light,
+                2 => ThemeMode::Dark,
+                _ => ThemeMode::System,
+            };
+            let adw_scheme = match mode {
+                ThemeMode::System => adw::ColorScheme::Default,
+                ThemeMode::Light => adw::ColorScheme::ForceLight,
+                ThemeMode::Dark => adw::ColorScheme::ForceDark,
+            };
+            adw::StyleManager::default().set_color_scheme(adw_scheme);
+            let mut s = st.borrow_mut();
+            let cfg_path = s.config_path.clone();
+            let _ = s.config.set_theme(mode, &cfg_path);
+        });
+    }
+    theme_row.add_suffix(&theme_dropdown);
+    appearance_group.add(&theme_row);
+    general_page.add(&appearance_group);
+
+    let about_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.about_title"))
+        .build();
+    let version_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.about_version"))
+        .subtitle(env!("CARGO_PKG_VERSION"))
+        .build();
+    let license_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.about_license"))
+        .subtitle("GPL-3.0")
+        .build();
+    let storage_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.about_storage"))
+        .build();
+    about_group.add(&version_row);
+    about_group.add(&license_row);
+    about_group.add(&storage_row);
+
+    general_page.add(&about_group);
 
     view_stack.add_titled_with_icon(
         &general_page,

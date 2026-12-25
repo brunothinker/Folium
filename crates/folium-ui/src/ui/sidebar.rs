@@ -380,16 +380,6 @@ pub fn handle_note_drop(vault: &Vault, payload: &str, target_folder_id: Option<S
         return false;
     }
 
-    if let Some(note_id) = payload.strip_prefix("trash:") {
-        if let Ok(mut n) = vault.restore_note(note_id, now_unix()) {
-            n.folder_id = target_folder_id;
-            n.updated_at = now_unix();
-            let _ = vault.save_note(&n);
-            return true;
-        }
-        return false;
-    }
-
     if let Ok(mut n) = vault.load_note(payload) {
         if n.folder_id != target_folder_id {
             n.folder_id = target_folder_id;

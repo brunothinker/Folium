@@ -1289,11 +1289,8 @@ mod tests {
         assert_eq!(any_list_prefix_char_len("Plain text"), 0);
     }
 
-    #[test]
+    #[gtk4::test]
     fn divider_insert_and_delete() {
-        if gtk4::init().is_err() {
-            return;
-        }
         let table = TextTagTable::new();
         init_tag_table(&table);
         let buf = TextBuffer::new(Some(&table));
@@ -1305,11 +1302,8 @@ mod tests {
         assert!(!is_divider_line(&buf, 0));
     }
 
-    #[test]
+    #[gtk4::test]
     fn heading_tags_set_and_clear() {
-        if gtk4::init().is_err() {
-            return;
-        }
         let table = TextTagTable::new();
         init_tag_table(&table);
         let buf = TextBuffer::new(Some(&table));
@@ -1325,11 +1319,8 @@ mod tests {
         assert_eq!(current_heading_tag(&buf), None);
     }
 
-    #[test]
+    #[gtk4::test]
     fn autolink_detects_urls_and_ignores_trailing_punctuation() {
-        if gtk4::init().is_err() {
-            return;
-        }
         let table = TextTagTable::new();
         init_tag_table(&table);
         let buf = TextBuffer::new(Some(&table));
@@ -1350,11 +1341,8 @@ mod tests {
         );
     }
 
-    #[test]
+    #[gtk4::test]
     fn blocks_roundtrip_headings_quote_code_divider() {
-        if gtk4::init().is_err() {
-            return;
-        }
         let table = TextTagTable::new();
         init_tag_table(&table);
         let buf = TextBuffer::new(Some(&table));

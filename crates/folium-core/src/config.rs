@@ -220,6 +220,16 @@ impl AppConfig {
         self.save_to(config_path)
     }
 
+    /// Updates preferred UI color scheme and persists the config.
+    pub fn set_theme(
+        &mut self,
+        theme: ThemeMode,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
+        self.theme = theme;
+        self.save_to(config_path)
+    }
+
     /// Updates note sort order and persists the config.
     pub fn set_sort_order(
         &mut self,

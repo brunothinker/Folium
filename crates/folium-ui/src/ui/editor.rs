@@ -60,7 +60,10 @@ pub fn install_editor_css() {
         colorchooser colorswatch {
             min-height: 22px;
         }
-        ",
+        
+
+
+",
     );
     if let Some(display) = gtk4::gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
