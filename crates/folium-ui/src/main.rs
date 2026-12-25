@@ -1,5 +1,8 @@
 mod buffer_adapter;
 mod i18n;
+mod shortcuts;
+mod state;
+mod ui;
 mod window;
 
 use adw::prelude::*;

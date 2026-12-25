@@ -1,0 +1,905 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use folium_core::{AutoSaveMode, TextAlign};
+use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
+
+use crate::buffer_adapter;
+use crate::i18n::I18n;
+use crate::state::AppState;
+
+pub struct EditorView {
+    pub toolbar: adw::ToolbarView,
+    pub title_entry: gtk4::Entry,
+    pub buffer: gtk4::TextBuffer,
+    pub save_btn: gtk4::Button,
+    pub auto_save_mode: Rc<RefCell<AutoSaveMode>>,
+    pub auto_save_delay_ms: Rc<RefCell<u64>>,
+    pub cfg_chk_off: gtk4::CheckButton,
+    pub cfg_chk_on_close: gtk4::CheckButton,
+    pub cfg_chk_on_type: gtk4::CheckButton,
+    pub pop_chk_off: gtk4::CheckButton,
+    pub pop_chk_on_close: gtk4::CheckButton,
+    pub pop_chk_on_type: gtk4::CheckButton,
+    pub delay_spin: gtk4::SpinButton,
+    pub delay_row: adw::ActionRow,
+}
+
+pub fn install_editor_css() {
+    let page_css = gtk4::CssProvider::new();
+    page_css.load_from_data(
+        "
+        .folium-page {
+            background-color: alpha(@view_bg_color, 0.92);
+            border: 1px solid alpha(@window_fg_color, 0.14);
+            border-radius: 12px;
+            box-shadow: 0 6px 24px alpha(black, 0.25);
+        }
+        .folium-page-view, .folium-page-view text {
+            background-color: transparent;
+        }
+        .color-swatch {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0;
+            border-radius: 6px;
+            border: 1px solid alpha(@window_fg_color, 0.22);
+        }
+        .color-swatch:hover {
+            border: 1px solid @window_fg_color;
+        }
+        colorchooser {
+            min-width: 340px;
+            min-height: 280px;
+        }
+        colorchooser .color-editor,
+        colorchooser colorswatch {
+            min-height: 22px;
+        }
+        ",
+    );
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &page_css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+pub fn build_editor_view(
+    window: &adw::ApplicationWindow,
+    state: &Rc<RefCell<AppState>>,
+    i18n: &Rc<I18n>,
+    top_bars_size_group: &gtk4::SizeGroup,
+) -> EditorView {
+    let editor_topbar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .margin_top(0)
+        .margin_bottom(0)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+
+    let title_entry = gtk4::Entry::builder()
+        .placeholder_text(i18n.t("editor.note_title_placeholder"))
+        .width_chars(14)
+        .max_width_chars(16)
+        .hexpand(false)
+        .visible(false)
+        .css_classes(["title-4", "flat"])
+        .build();
+
+    let topbar_sep = gtk4::Separator::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .margin_top(4)
+        .margin_bottom(4)
+        .visible(false)
+        .build();
+
+    let buffer = gtk4::TextBuffer::new(None);
+    buffer_adapter::init_tag_table(&buffer.tag_table());
+    let text_view = gtk4::TextView::builder()
+        .buffer(&buffer)
+        .wrap_mode(gtk4::WrapMode::WordChar)
+        .top_margin(32)
+        .bottom_margin(48)
+        .left_margin(40)
+        .right_margin(40)
+        .vexpand(true)
+        .hexpand(true)
+        .css_classes(["folium-page-view"])
+        .build();
+
+    // Toggle checklist marker when clicking on the leading glyph.
+    {
+        let click = gtk4::GestureClick::builder().button(1).build();
+        let tv_c = text_view.clone();
+        let buf_c = buffer.clone();
+        click.connect_pressed(move |_, _, x, y| {
+            let (bx, by) =
+                tv_c.window_to_buffer_coords(gtk4::TextWindowType::Widget, x as i32, y as i32);
+            if let Some(iter) = tv_c.iter_at_location(bx, by) {
+                buffer_adapter::toggle_checkbox_at_iter(&buf_c, &iter);
+            }
+        });
+        text_view.add_controller(click);
+    }
+
+    let toolbar_slot = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(2)
+        .hexpand(true)
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let make_sep = || {
+        gtk4::Separator::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .margin_start(4)
+            .margin_end(4)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build()
+    };
+
+    let make_tb_btn = |icon: &str, tooltip_key: &str| {
+        gtk4::Button::builder()
+            .icon_name(icon)
+            .tooltip_text(i18n.t(tooltip_key))
+            .css_classes(["flat", "circular"])
+            .build()
+    };
+
+    let btn_undo = make_tb_btn("edit-undo-symbolic", "toolbar.undo");
+    let btn_redo = make_tb_btn("edit-redo-symbolic", "toolbar.redo");
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_undo.connect_clicked(move |_| {
+            buf.undo();
+            tv.grab_focus();
+        });
+    }
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_redo.connect_clicked(move |_| {
+            buf.redo();
+            tv.grab_focus();
+        });
+    }
+    toolbar_slot.append(&btn_undo);
+    toolbar_slot.append(&btn_redo);
+    toolbar_slot.append(&make_sep());
+
+    for (icon, tip, tag) in [
+        ("format-text-bold-symbolic", "toolbar.bold", "bold"),
+        ("format-text-italic-symbolic", "toolbar.italic", "italic"),
+        ("format-text-underline-symbolic", "toolbar.underline", "underline"),
+        ("format-text-strikethrough-symbolic", "toolbar.strikethrough", "strikethrough"),
+    ] {
+        let btn = make_tb_btn(icon, tip);
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn.connect_clicked(move |_| {
+            buffer_adapter::toggle_inline_tag(&buf, tag);
+            tv.grab_focus();
+        });
+        toolbar_slot.append(&btn);
+    }
+    toolbar_slot.append(&make_sep());
+
+    let format_font_size = |val: f64| -> String {
+        if val.fract().abs() < 0.001 {
+            format!("{}", val.round() as i32)
+        } else {
+            format!("{val:.1}")
+        }
+    };
+    let current_font_size = Rc::new(RefCell::new(14.0f64));
+    let btn_font_dec = make_tb_btn("value-decrease-symbolic", "toolbar.font_dec");
+    let btn_font_inc = make_tb_btn("value-increase-symbolic", "toolbar.font_inc");
+
+    let font_size_label = gtk4::Label::builder()
+        .label("14")
+        .width_chars(3)
+        .css_classes(["numeric"])
+        .build();
+    let font_size_pop = gtk4::Popover::new();
+    let font_size_btn = gtk4::MenuButton::builder()
+        .child(&font_size_label)
+        .tooltip_text(i18n.t("toolbar.font_size"))
+        .css_classes(["flat"])
+        .popover(&font_size_pop)
+        .build();
+
+    let size_list_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(8)
+        .margin_end(16)
+        .build();
+
+    let original_font_size = Rc::new(RefCell::new(14.0f64));
+    let committed_size = Rc::new(RefCell::new(false));
+    {
+        let sz = Rc::clone(&current_font_size);
+        let orig = Rc::clone(&original_font_size);
+        let comm = Rc::clone(&committed_size);
+        font_size_pop.connect_show(move |_| {
+            *orig.borrow_mut() = *sz.borrow();
+            *comm.borrow_mut() = false;
+        });
+    }
+    {
+        let sz = Rc::clone(&current_font_size);
+        let orig = Rc::clone(&original_font_size);
+        let comm = Rc::clone(&committed_size);
+        let lbl = font_size_label.clone();
+        let buf = buffer.clone();
+        font_size_pop.connect_closed(move |_| {
+            if !*comm.borrow() {
+                let prev = *orig.borrow();
+                *sz.borrow_mut() = prev;
+                lbl.set_label(&format_font_size(prev));
+                buffer_adapter::apply_font_size(&buf, prev);
+            }
+        });
+    }
+
+    let preset_sizes: &[f64] = &[
+        8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 48.0, 60.0,
+        72.0, 96.0, 120.0, 144.0,
+    ];
+    for &pts in preset_sizes {
+        let item = gtk4::Button::builder()
+            .label(&format_font_size(pts))
+            .css_classes(["flat"])
+            .build();
+
+        let motion = gtk4::EventControllerMotion::new();
+        {
+            let buf = buffer.clone();
+            let lbl = font_size_label.clone();
+            motion.connect_enter(move |_, _, _| {
+                lbl.set_label(&format_font_size(pts));
+                buffer_adapter::apply_font_size(&buf, pts);
+            });
+        }
+        item.add_controller(motion);
+
+        let sz = Rc::clone(&current_font_size);
+        let comm = Rc::clone(&committed_size);
+        let lbl = font_size_label.clone();
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        let pop = font_size_pop.clone();
+        item.connect_clicked(move |_| {
+            *comm.borrow_mut() = true;
+            *sz.borrow_mut() = pts;
+            lbl.set_label(&format_font_size(pts));
+            buffer_adapter::apply_font_size(&buf, pts);
+            let p = pop.clone();
+            let t = tv.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                p.popdown();
+                t.grab_focus();
+            });
+        });
+        size_list_box.append(&item);
+    }
+
+    let size_scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .min_content_width(92)
+        .max_content_height(340)
+        .propagate_natural_height(true)
+        .child(&size_list_box)
+        .build();
+    font_size_pop.set_child(Some(&size_scroll));
+
+    {
+        let sz = Rc::clone(&current_font_size);
+        let lbl = font_size_label.clone();
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_font_dec.connect_clicked(move |_| {
+            let mut v = sz.borrow_mut();
+            *v = (*v - 1.0).max(8.0);
+            lbl.set_label(&format_font_size(*v));
+            buffer_adapter::apply_font_size(&buf, *v);
+            tv.grab_focus();
+        });
+    }
+    {
+        let sz = Rc::clone(&current_font_size);
+        let lbl = font_size_label.clone();
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_font_inc.connect_clicked(move |_| {
+            let mut v = sz.borrow_mut();
+            *v = (*v + 1.0).min(144.0);
+            lbl.set_label(&format_font_size(*v));
+            buffer_adapter::apply_font_size(&buf, *v);
+            tv.grab_focus();
+        });
+    }
+
+    toolbar_slot.append(&btn_font_dec);
+    toolbar_slot.append(&font_size_btn);
+    toolbar_slot.append(&btn_font_inc);
+    toolbar_slot.append(&make_sep());
+
+    let make_color_swatch = |hex: &str| {
+        let safe = hex.trim_start_matches('#');
+        let class_name = format!("color-swatch-{safe}");
+        let btn = gtk4::Button::builder()
+            .width_request(24)
+            .height_request(24)
+            .tooltip_text(hex)
+            .css_classes(["color-swatch", &class_name])
+            .build();
+        let css = gtk4::CssProvider::new();
+        css.load_from_data(&format!(
+            ".{class_name} {{ background-color: {hex}; background-image: none; }}"
+        ));
+        if let Some(display) = gtk4::gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &css,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            );
+        }
+        btn
+    };
+
+    let default_colors: &[&str] = &[
+        "#99c1f1", "#8ff0a4", "#f9f06b", "#ffbe6f", "#f66151", "#dc8add", "#cdab8f", "#ffffff", "#77767b",
+        "#62a0ea", "#57e389", "#f8e45c", "#ffa348", "#ed333b", "#c061cb", "#b5835a", "#f6f5f4", "#5e5c64",
+        "#3584e4", "#33d17a", "#f6d32d", "#ff7800", "#e01b24", "#9141ac", "#986a44", "#deddda", "#3d3846",
+        "#1c71d8", "#2ec27e", "#f5c211", "#e66100", "#c01c28", "#813d9c", "#865e3c", "#c0bfbc", "#241f31",
+        "#1a5fb4", "#26a269", "#e5a50a", "#c64600", "#a51d2d", "#613583", "#63452c", "#9a9996", "#000000",
+    ];
+    let recent_colors: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let push_recent = Rc::new({
+        let recent_colors = Rc::clone(&recent_colors);
+        move |hex: &str| {
+            let mut list = recent_colors.borrow_mut();
+            list.retain(|c| !c.eq_ignore_ascii_case(hex));
+            list.insert(0, hex.to_string());
+            list.truncate(9);
+        }
+    });
+
+    let i18n_dialog = Rc::clone(i18n);
+    let open_custom_color_window = {
+        let window_parent = window.clone();
+        let push_recent = Rc::clone(&push_recent);
+        move |is_fg: bool,
+              buf: gtk4::TextBuffer,
+              tv: gtk4::TextView,
+              rebuild_ref: Rc<RefCell<Option<Rc<dyn Fn()>>>>| {
+            let dlg = adw::Window::builder()
+                .title(i18n_dialog.t("color.choose_title"))
+                .transient_for(&window_parent)
+                .modal(true)
+                .default_width(480)
+                .default_height(380)
+                .resizable(true)
+                .build();
+
+            let toolbar = adw::ToolbarView::new();
+            let header = adw::HeaderBar::builder().show_end_title_buttons(false).build();
+            let cancel_btn = gtk4::Button::builder().label(i18n_dialog.t("color.cancel")).build();
+            let select_btn = gtk4::Button::builder()
+                .label(i18n_dialog.t("color.select"))
+                .css_classes(["suggested-action"])
+                .build();
+            header.pack_start(&cancel_btn);
+            header.pack_end(&select_btn);
+            toolbar.add_top_bar(&header);
+
+            #[allow(deprecated)]
+            let chooser = gtk4::ColorChooserWidget::builder()
+                .use_alpha(false)
+                .show_editor(true)
+                .hexpand(true)
+                .vexpand(true)
+                .margin_top(16)
+                .margin_bottom(16)
+                .margin_start(16)
+                .margin_end(16)
+                .build();
+            #[allow(deprecated)]
+            chooser.set_rgba(&gtk4::gdk::RGBA::new(0.21, 0.52, 0.89, 1.0));
+            toolbar.set_content(Some(&chooser));
+            dlg.set_content(Some(&toolbar));
+
+            {
+                let d = dlg.clone();
+                let t = tv.clone();
+                cancel_btn.connect_clicked(move |_| {
+                    d.close();
+                    t.grab_focus();
+                });
+            }
+            {
+                let d = dlg.clone();
+                let ch = chooser.clone();
+                let pr = Rc::clone(&push_recent);
+                select_btn.connect_clicked(move |_| {
+                    #[allow(deprecated)]
+                    let rgba = ch.rgba();
+                    let r = (rgba.red() * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let g = (rgba.green() * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let bl = (rgba.blue() * 255.0).round().clamp(0.0, 255.0) as u8;
+                    let hex = format!("#{r:02x}{g:02x}{bl:02x}");
+
+                    pr(&hex);
+                    if is_fg {
+                        buffer_adapter::apply_foreground(&buf, &hex);
+                    } else {
+                        buffer_adapter::apply_background(&buf, &hex);
+                    }
+                    if let Some(ref f) = *rebuild_ref.borrow() {
+                        f();
+                    }
+                    d.close();
+                    tv.grab_focus();
+                });
+            }
+
+            dlg.present();
+        }
+    };
+    let open_custom_color_window = Rc::new(open_custom_color_window);
+
+    let fg_pop = gtk4::Popover::new();
+    let bg_pop = gtk4::Popover::new();
+
+    let rebuild_color_popovers: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild_impl: Rc<dyn Fn()> = {
+        let fg_pop = fg_pop.clone();
+        let bg_pop = bg_pop.clone();
+        let buf_fg = buffer.clone();
+        let buf_bg = buffer.clone();
+        let tv_fg = text_view.clone();
+        let tv_bg = text_view.clone();
+        let recent_colors = Rc::clone(&recent_colors);
+        let push_recent = Rc::clone(&push_recent);
+        let open_custom = Rc::clone(&open_custom_color_window);
+        let rebuild_self = Rc::clone(&rebuild_color_popovers);
+        let lbl_recent = i18n.t("color.recent").to_string();
+        let lbl_remove_fg = i18n.t("color.remove_fg").to_string();
+        let lbl_remove_bg = i18n.t("color.remove_bg").to_string();
+        let lbl_custom = i18n.t("color.custom").to_string();
+
+        Rc::new(move || {
+            let recents = recent_colors.borrow().clone();
+
+            let build_palette =
+                |is_fg: bool, pop: &gtk4::Popover, buf: &gtk4::TextBuffer, tv: &gtk4::TextView| {
+                    let container = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(6)
+                        .margin_top(8)
+                        .margin_bottom(8)
+                        .margin_start(8)
+                        .margin_end(8)
+                        .build();
+
+                    if !recents.is_empty() {
+                        container.append(
+                            &gtk4::Label::builder()
+                                .label(lbl_recent.as_str())
+                                .xalign(0.0)
+                                .css_classes(["caption", "dim-label"])
+                                .build(),
+                        );
+                        let recent_grid = gtk4::Grid::builder()
+                            .row_spacing(4)
+                            .column_spacing(4)
+                            .build();
+                        for (i, hex) in recents.iter().enumerate() {
+                            let swatch = make_color_swatch(hex);
+                            let b = buf.clone();
+                            let t = tv.clone();
+                            let p = pop.clone();
+                            let hex_owned = hex.clone();
+                            let pr = Rc::clone(&push_recent);
+                            let rf = Rc::clone(&rebuild_self);
+                            swatch.connect_clicked(move |_| {
+                                pr(&hex_owned);
+                                if is_fg {
+                                    buffer_adapter::apply_foreground(&b, &hex_owned);
+                                } else {
+                                    buffer_adapter::apply_background(&b, &hex_owned);
+                                }
+                                p.popdown();
+                                if let Some(ref f) = *rf.borrow() {
+                                    f();
+                                }
+                                t.grab_focus();
+                            });
+                            recent_grid.attach(&swatch, (i % 9) as i32, (i / 9) as i32, 1, 1);
+                        }
+                        container.append(&recent_grid);
+                        container.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+                    }
+
+                    let grid = gtk4::Grid::builder()
+                        .row_spacing(4)
+                        .column_spacing(4)
+                        .build();
+
+                    for (i, hex) in default_colors.iter().enumerate() {
+                        let swatch = make_color_swatch(hex);
+                        let b = buf.clone();
+                        let t = tv.clone();
+                        let p = pop.clone();
+                        let hex_owned = (*hex).to_string();
+                        let pr = Rc::clone(&push_recent);
+                        let rf = Rc::clone(&rebuild_self);
+                        swatch.connect_clicked(move |_| {
+                            pr(&hex_owned);
+                            if is_fg {
+                                buffer_adapter::apply_foreground(&b, &hex_owned);
+                            } else {
+                                buffer_adapter::apply_background(&b, &hex_owned);
+                            }
+                            p.popdown();
+                            if let Some(ref f) = *rf.borrow() {
+                                f();
+                            }
+                            t.grab_focus();
+                        });
+                        grid.attach(&swatch, (i % 9) as i32, (i / 9) as i32, 1, 1);
+                    }
+                    container.append(&grid);
+
+                    let actions = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(6)
+                        .margin_top(2)
+                        .build();
+
+                    let clear_btn = gtk4::Button::builder()
+                        .label(if is_fg {
+                            lbl_remove_fg.as_str()
+                        } else {
+                            lbl_remove_bg.as_str()
+                        })
+                        .css_classes(["flat"])
+                        .hexpand(true)
+                        .build();
+                    {
+                        let b = buf.clone();
+                        let t = tv.clone();
+                        let p = pop.clone();
+                        clear_btn.connect_clicked(move |_| {
+                            buffer_adapter::clear_color(&b, if is_fg { "fg:" } else { "bg:" });
+                            p.popdown();
+                            t.grab_focus();
+                        });
+                    }
+
+                    let add_btn = gtk4::Button::builder()
+                        .label(lbl_custom.as_str())
+                        .css_classes(["flat"])
+                        .build();
+                    {
+                        let b = buf.clone();
+                        let t = tv.clone();
+                        let p = pop.clone();
+                        let oc = Rc::clone(&open_custom);
+                        let rf = Rc::clone(&rebuild_self);
+                        add_btn.connect_clicked(move |_| {
+                            p.popdown();
+                            oc(is_fg, b.clone(), t.clone(), Rc::clone(&rf));
+                        });
+                    }
+
+                    actions.append(&clear_btn);
+                    actions.append(&add_btn);
+                    container.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+                    container.append(&actions);
+
+                    pop.set_child(Some(&container));
+                };
+
+            build_palette(true, &fg_pop, &buf_fg, &tv_fg);
+            build_palette(false, &bg_pop, &buf_bg, &tv_bg);
+        })
+    };
+    *rebuild_color_popovers.borrow_mut() = Some(Rc::clone(&rebuild_impl));
+    rebuild_impl();
+
+    let btn_fg = gtk4::MenuButton::builder()
+        .icon_name("color-select-symbolic")
+        .tooltip_text(i18n.t("toolbar.fg_color"))
+        .css_classes(["flat", "circular"])
+        .popover(&fg_pop)
+        .build();
+
+    let btn_bg = gtk4::MenuButton::builder()
+        .icon_name("document-edit-symbolic")
+        .tooltip_text(i18n.t("toolbar.bg_color"))
+        .css_classes(["flat", "circular"])
+        .popover(&bg_pop)
+        .build();
+
+    toolbar_slot.append(&btn_fg);
+    toolbar_slot.append(&btn_bg);
+    toolbar_slot.append(&make_sep());
+
+    for (icon, tip, align) in [
+        ("format-justify-left-symbolic", "toolbar.align_left", TextAlign::Left),
+        ("format-justify-center-symbolic", "toolbar.align_center", TextAlign::Center),
+        ("format-justify-right-symbolic", "toolbar.align_right", TextAlign::Right),
+        ("format-justify-fill-symbolic", "toolbar.align_justify", TextAlign::Justify),
+    ] {
+        let btn = make_tb_btn(icon, tip);
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn.connect_clicked(move |_| {
+            buffer_adapter::apply_alignment(&buf, align);
+            tv.grab_focus();
+        });
+        toolbar_slot.append(&btn);
+    }
+    toolbar_slot.append(&make_sep());
+
+    let btn_bullet = make_tb_btn("view-list-bullet-symbolic", "toolbar.list_bullet");
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_bullet.connect_clicked(move |_| {
+            buffer_adapter::toggle_list_prefix(&buf, "• ");
+            tv.grab_focus();
+        });
+    }
+    let btn_numbered = make_tb_btn("view-list-ordered-symbolic", "toolbar.list_numbered");
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_numbered.connect_clicked(move |_| {
+            buffer_adapter::toggle_numbered_list(&buf);
+            tv.grab_focus();
+        });
+    }
+    let btn_check = make_tb_btn("checkbox-checked-symbolic", "toolbar.list_check");
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_check.connect_clicked(move |_| {
+            buffer_adapter::toggle_list_prefix(&buf, "☐ ");
+            tv.grab_focus();
+        });
+    }
+    toolbar_slot.append(&btn_bullet);
+    toolbar_slot.append(&btn_numbered);
+    toolbar_slot.append(&btn_check);
+
+    editor_topbar.append(&title_entry);
+    editor_topbar.append(&topbar_sep);
+    editor_topbar.append(&toolbar_slot);
+    top_bars_size_group.add_widget(&editor_topbar);
+
+    let topbar_bottom_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+
+    let editor_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .build();
+    editor_box.append(&editor_topbar);
+    editor_box.append(&topbar_bottom_sep);
+    editor_box.append(
+        &gtk4::ScrolledWindow::builder()
+            .child(&{
+                let page_frame = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .halign(gtk4::Align::Center)
+                    .hexpand(true)
+                    .vexpand(true)
+                    .width_request(1080)
+                    .margin_top(36)
+                    .margin_bottom(48)
+                    .margin_start(32)
+                    .margin_end(32)
+                    .css_classes(["folium-page"])
+                    .build();
+                page_frame.append(&text_view);
+                page_frame
+            })
+            .vexpand(true)
+            .build(),
+    );
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    let save_btn = gtk4::Button::builder()
+        .label(i18n.t("editor.save"))
+        .css_classes(["suggested-action"])
+        .build();
+
+    let (init_mode, init_delay) = {
+        let st = state.borrow();
+        (st.config.auto_save, st.config.auto_save_delay_ms.clamp(200, 30_000))
+    };
+    let auto_save_mode = Rc::new(RefCell::new(init_mode));
+    let auto_save_delay_ms = Rc::new(RefCell::new(init_delay));
+    let auto_save_source: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
+
+    let save_opts_pop = gtk4::Popover::new();
+    let save_opts_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+
+    save_opts_box.append(
+        &gtk4::Label::builder()
+            .label(i18n.t("editor.autosave_heading"))
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build(),
+    );
+
+    let chk_off = gtk4::CheckButton::with_label(i18n.t("editor.autosave_off"));
+    let chk_on_close = gtk4::CheckButton::with_label(i18n.t("editor.autosave_on_close"));
+    chk_on_close.set_group(Some(&chk_off));
+    let chk_on_type = gtk4::CheckButton::with_label(i18n.t("editor.autosave_on_type"));
+    chk_on_type.set_group(Some(&chk_off));
+
+    match init_mode {
+        AutoSaveMode::Off => chk_off.set_active(true),
+        AutoSaveMode::OnClose => chk_on_close.set_active(true),
+        AutoSaveMode::OnType => chk_on_type.set_active(true),
+    }
+
+    let cfg_chk_off = gtk4::CheckButton::new();
+    let cfg_chk_on_close = gtk4::CheckButton::new();
+    cfg_chk_on_close.set_group(Some(&cfg_chk_off));
+    let cfg_chk_on_type = gtk4::CheckButton::new();
+    cfg_chk_on_type.set_group(Some(&cfg_chk_off));
+
+    match init_mode {
+        AutoSaveMode::Off => cfg_chk_off.set_active(true),
+        AutoSaveMode::OnClose => cfg_chk_on_close.set_active(true),
+        AutoSaveMode::OnType => cfg_chk_on_type.set_active(true),
+    }
+
+    let syncing_autosave = Rc::new(RefCell::new(false));
+    let bind_autosave_radio =
+        |chk: &gtk4::CheckButton, mirror: &gtk4::CheckButton, mode: AutoSaveMode| {
+            let asm = Rc::clone(&auto_save_mode);
+            let st = Rc::clone(state);
+            let pop = save_opts_pop.clone();
+            let m = mirror.clone();
+            let sync = Rc::clone(&syncing_autosave);
+            chk.connect_toggled(move |b| {
+                if !b.is_active() || *sync.borrow() {
+                    return;
+                }
+                *sync.borrow_mut() = true;
+                *asm.borrow_mut() = mode;
+                if !m.is_active() {
+                    m.set_active(true);
+                }
+                {
+                    let mut s = st.borrow_mut();
+                    let cfg_path = s.config_path.clone();
+                    if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
+                        eprintln!("Erro ao salvar auto-save: {err}");
+                    }
+                }
+                *sync.borrow_mut() = false;
+                let p = pop.clone();
+                gtk4::glib::idle_add_local_once(move || p.popdown());
+            });
+        };
+    bind_autosave_radio(&chk_off, &cfg_chk_off, AutoSaveMode::Off);
+    bind_autosave_radio(&chk_on_close, &cfg_chk_on_close, AutoSaveMode::OnClose);
+    bind_autosave_radio(&chk_on_type, &cfg_chk_on_type, AutoSaveMode::OnType);
+
+    save_opts_box.append(&chk_off);
+    save_opts_box.append(&chk_on_close);
+    save_opts_box.append(&chk_on_type);
+    save_opts_pop.set_child(Some(&save_opts_box));
+
+    let save_split = adw::SplitButton::builder()
+        .label(i18n.t("editor.save"))
+        .popover(&save_opts_pop)
+        .css_classes(["suggested-action"])
+        .build();
+    {
+        let sb = save_btn.clone();
+        save_split.connect_clicked(move |_| {
+            sb.emit_clicked();
+        });
+    }
+
+    {
+        let asm = Rc::clone(&auto_save_mode);
+        let delay = Rc::clone(&auto_save_delay_ms);
+        let src = Rc::clone(&auto_save_source);
+        let sb = save_btn.clone();
+        buffer.connect_changed(move |_| {
+            if *asm.borrow() != AutoSaveMode::OnType {
+                return;
+            }
+            if let Some(id) = src.borrow_mut().take() {
+                id.remove();
+            }
+            let wait_ms = *delay.borrow();
+            let sb2 = sb.clone();
+            let src2 = Rc::clone(&src);
+            let id = gtk4::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(wait_ms),
+                move || {
+                    src2.borrow_mut().take();
+                    sb2.emit_clicked();
+                },
+            );
+            *src.borrow_mut() = Some(id);
+        });
+    }
+
+    {
+        let asm = Rc::clone(&auto_save_mode);
+        let sb = save_btn.clone();
+        window.connect_close_request(move |_| {
+            if *asm.borrow() == AutoSaveMode::OnClose {
+                sb.emit_clicked();
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+
+    header.pack_end(&save_split);
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&editor_box));
+
+    let init_secs = (init_delay as f64) / 1000.0;
+    let delay_adj = gtk4::Adjustment::new(init_secs, 0.5, 10.0, 0.5, 1.0, 0.0);
+    let delay_spin = gtk4::SpinButton::builder()
+        .adjustment(&delay_adj)
+        .digits(1)
+        .numeric(true)
+        .valign(gtk4::Align::Center)
+        .width_chars(5)
+        .build();
+    let delay_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.autosave_delay_title"))
+        .subtitle(i18n.t("settings.autosave_delay_subtitle"))
+        .build();
+    delay_row.add_suffix(&delay_spin);
+    delay_row.set_sensitive(init_mode == AutoSaveMode::OnType);
+
+    EditorView {
+        toolbar,
+        title_entry,
+        buffer,
+        save_btn,
+        auto_save_mode,
+        auto_save_delay_ms,
+        cfg_chk_off,
+        cfg_chk_on_close,
+        cfg_chk_on_type,
+        pop_chk_off: chk_off,
+        pop_chk_on_close: chk_on_close,
+        pop_chk_on_type: chk_on_type,
+        delay_spin,
+        delay_row,
+    }
+}
