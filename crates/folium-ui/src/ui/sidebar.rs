@@ -894,16 +894,16 @@ pub fn populate_tree_level(
         row.connect_activated(move |_| {
             let mut opened = open_note.clone();
             opened.last_accessed_at = Some(now_unix());
-            title_c.set_text(&opened.title);
-            crate::buffer_adapter::load_blocks_into_buffer(&buf_c, &opened.blocks);
             {
                 let mut st = state_c.borrow_mut();
                 if let Some(ref vault) = st.vault {
                     let _ = vault.save_note(&opened);
                 }
                 st.selected_folder_id = None;
-                st.active_note = Some(opened);
+                st.active_note = Some(opened.clone());
             }
+            title_c.set_text(&opened.title);
+            crate::buffer_adapter::load_blocks_into_buffer(&buf_c, &opened.blocks);
             stack_c.set_visible_child_name("editor");
             cs_c.set_visible_child_name("editor");
             if let Some(ref f) = *refresh_c.borrow() {

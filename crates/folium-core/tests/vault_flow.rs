@@ -143,3 +143,109 @@ fn config_persistence_roundtrip() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn rich_blocks_and_spans_roundtrip() {
+    let root = temp_vault_dir();
+    let vault = Vault::open(&root).expect("failed to open vault");
+
+    let mut note = Note::new("Formatted", 1_700_000_000);
+    note.blocks = vec![
+        Block::Paragraph {
+            align: TextAlign::Center,
+            spans: vec![
+                Span {
+                    text: "Bold ".to_string(),
+                    bold: true,
+                    font_size: Some(18),
+                    color: Some("#ff7800".to_string()),
+                    ..Default::default()
+                },
+                Span {
+                    text: "Styled".to_string(),
+                    italic: true,
+                    underline: true,
+                    strikethrough: true,
+                    highlight: Some("#f9f06b".to_string()),
+                    ..Default::default()
+                },
+            ],
+        },
+        Block::ChecklistItem {
+            checked: true,
+            spans: vec![Span {
+                text: "Done".to_string(),
+                ..Default::default()
+            }],
+        },
+        Block::NumberedItem {
+            spans: vec![Span {
+                text: "Item 1".to_string(),
+                ..Default::default()
+            }],
+        },
+    ];
+
+    vault.save_note(&note).expect("failed to save formatted note");
+    let loaded = vault.load_note(&note.id).expect("failed to reload note");
+    assert_eq!(loaded.blocks, note.blocks);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn restore_single_note_moves_to_root_and_missing_ids_error() {
+    use folium_core::FoliumError;
+
+    let root = temp_vault_dir();
+    let vault = Vault::open(&root).expect("failed to open vault");
+
+    let folder = vault
+        .create_folder("Work", None, 1_700_000_000)
+        .expect("failed to create folder");
+    let mut note = Note::new("Single", 1_700_000_010);
+    note.folder_id = Some(folder.id.clone());
+    vault.save_note(&note).expect("failed to save note");
+
+    vault.trash_note(&note.id, 1_700_000_020).unwrap();
+    let restored = vault.restore_note(&note.id, 1_700_000_030).unwrap();
+    assert_eq!(restored.folder_id, None);
+    assert_eq!(restored.deleted_at, None);
+
+    assert!(matches!(
+        vault.load_note("missing-id"),
+        Err(FoliumError::NoteNotFound(_))
+    ));
+    assert!(matches!(
+        vault.rename_folder("missing-folder", "X"),
+        Err(FoliumError::FolderNotFound(_))
+    ));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn config_clamps_autosave_delay_and_saves_sort_order() {
+    use folium_core::{AppConfig, AutoSaveMode, SortOrder};
+
+    let dir = temp_vault_dir();
+    let cfg_path = dir.join("config.json");
+
+    let mut cfg = AppConfig::load_from(&cfg_path).unwrap();
+    cfg.set_auto_save(AutoSaveMode::OnType, &cfg_path).unwrap();
+    cfg.set_auto_save_delay_ms(50, &cfg_path).unwrap();
+    assert_eq!(cfg.auto_save_delay_ms, 200);
+
+    cfg.set_auto_save_delay_ms(99_999, &cfg_path).unwrap();
+    assert_eq!(cfg.auto_save_delay_ms, 30_000);
+
+    cfg.set_sort_order(SortOrder::NameAsc, &cfg_path).unwrap();
+
+    let reloaded = AppConfig::load_from(&cfg_path).unwrap();
+    assert_eq!(reloaded.auto_save, AutoSaveMode::OnType);
+    assert_eq!(reloaded.auto_save_delay_ms, 30_000);
+    assert_eq!(reloaded.sort_order, SortOrder::NameAsc);
+
+    let _ = fs::remove_dir_all(&dir);
+}

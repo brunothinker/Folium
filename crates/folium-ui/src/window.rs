@@ -948,6 +948,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     // Global keyboard shortcuts.
     {
         let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let state_k = Rc::clone(&state);
         let stack_k = stack.clone();
         let open_create_k = Rc::clone(&open_create_modal);
@@ -998,7 +999,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 return gtk4::glib::Propagation::Stop;
             }
 
-            if in_text_input {
+            let focused_is_entry = gtk4::prelude::GtkWindowExt::focus(&window_k)
+                .map(|w| w.is::<gtk4::Entry>())
+                .unwrap_or(false);
+            let has_hovered = state_k.borrow().hovered_item.is_some();
+            if focused_is_entry || (in_text_input && !has_hovered) {
                 return gtk4::glib::Propagation::Proceed;
             }
 
@@ -1154,44 +1159,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     return gtk4::glib::Propagation::Stop;
                 }
 
-                let note_target: Option<(String, String, adw::ActionRow)> = None;
-                if let Some((nid, current_title, row_n)) = note_target {
-                    let state_r = Rc::clone(&state_k);
-                    let refresh_r = Rc::clone(&refresh_k);
-                    let te_r = title_entry_k.clone();
-                    start_inline_rename(
-                        &row_n,
-                        &current_title,
-                        "text-x-generic-symbolic",
-                        move |new_title| {
-                            let mut st = state_r.borrow_mut();
-                            let mut updated = None;
-                            if let Some(ref vault) = st.vault
-                                && let Ok(mut n) = vault.load_note(&nid) {
-                                    n.title = new_title.clone();
-                                    n.updated_at = now_unix();
-                                    let _ = vault.save_note(&n);
-                                    updated = Some(n);
-                                }
-                            if let Some(ref u) = updated
-                                && st.active_note.as_ref().map(|a| a.id.as_str())
-                                    == Some(u.id.as_str())
-                                {
-                                    st.active_note = Some(u.clone());
-                                    te_r.set_text(&u.title);
-                                }
-                            drop(st);
-                            refresh_r();
-                        },
-                        {
-                            let refresh_cancel = Rc::clone(&refresh_k);
-                            move || {
-                                refresh_cancel();
-                            }
-                        },
-                    );
-                    return gtk4::glib::Propagation::Stop;
-                }
             }
 
             gtk4::glib::Propagation::Proceed

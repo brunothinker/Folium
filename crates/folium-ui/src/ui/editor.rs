@@ -254,6 +254,30 @@ pub fn build_editor_view(
             rec();
         });
     }
+    {
+        let pending = Rc::new(RefCell::new(false));
+        let schedule = {
+            let rec = Rc::clone(&record_snapshot);
+            let pending = Rc::clone(&pending);
+            let flag = Rc::clone(&is_restoring_history);
+            Rc::new(move || {
+                if *flag.borrow() || *pending.borrow() {
+                    return;
+                }
+                *pending.borrow_mut() = true;
+                let rec_c = Rc::clone(&rec);
+                let pending_c = Rc::clone(&pending);
+                gtk4::glib::idle_add_local_once(move || {
+                    *pending_c.borrow_mut() = false;
+                    rec_c();
+                });
+            })
+        };
+        let s1 = Rc::clone(&schedule);
+        buffer.connect_apply_tag(move |_, _, _, _| s1());
+        let s2 = Rc::clone(&schedule);
+        buffer.connect_remove_tag(move |_, _, _, _| s2());
+    }
 
     {
         let key_ctrl = gtk4::EventControllerKey::new();
