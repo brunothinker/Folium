@@ -16,6 +16,9 @@ pub enum TextAlign {
 pub struct Span {
     pub text: String,
 
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bold: bool,
 

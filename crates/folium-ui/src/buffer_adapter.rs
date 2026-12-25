@@ -58,6 +58,24 @@ pub fn init_tag_table(table: &TextTagTable) {
     );
     ensure(
         TextTag::builder()
+            .name("block:title")
+            .size_points(28.0)
+            .weight(pango::Weight::Bold.into_glib())
+            .pixels_above_lines(14)
+            .pixels_below_lines(6)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:subtitle")
+            .size_points(16.0)
+            .foreground("#888888")
+            .pixels_above_lines(4)
+            .pixels_below_lines(8)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
             .name("block:h1")
             .size_points(24.0)
             .weight(pango::Weight::Bold.into_glib())
@@ -235,7 +253,8 @@ pub fn set_heading_tag(buffer: &TextBuffer, tag_name: Option<&str>) {
         end.forward_to_line_end();
     }
     let table = buffer.tag_table();
-    for name in ["block:h1", "block:h2", "block:h3"] {
+    remove_tags_with_prefix(buffer, &start, &end, "size:");
+    for name in ["block:title", "block:subtitle", "block:h1", "block:h2", "block:h3"] {
         if let Some(t) = table.lookup(name) {
             buffer.remove_tag(&t, &start, &end);
         }
@@ -256,6 +275,8 @@ pub fn current_heading_tag(buffer: &TextBuffer) -> Option<&'static str> {
             continue;
         };
         match name.as_str() {
+            "block:title" => return Some("block:title"),
+            "block:subtitle" => return Some("block:subtitle"),
             "block:h1" => return Some("block:h1"),
             "block:h2" => return Some("block:h2"),
             "block:h3" => return Some("block:h3"),
@@ -345,6 +366,27 @@ pub fn toggle_inline_tag(buffer: &TextBuffer, tag_name: &str) {
     } else {
         buffer.apply_tag(&tag, &start, &end);
     }
+}
+
+/// Applies a font family (`font:Name`), replacing any previous `font:*` tag.
+pub fn apply_font_family(buffer: &TextBuffer, family: &str) {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return;
+    };
+    let name = format!("font:{family}");
+    let table = buffer.tag_table();
+    let tag = if let Some(existing) = table.lookup(&name) {
+        existing
+    } else {
+        let created = gtk4::TextTag::builder()
+            .name(&name)
+            .family(family)
+            .build();
+        table.add(&created);
+        created
+    };
+    remove_tags_with_prefix(buffer, &start, &end, "font:");
+    buffer.apply_tag(&tag, &start, &end);
 }
 
 /// Applies a numeric font size (`size:N`), replacing any previous `size:*` tag.
@@ -850,6 +892,8 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                 let h_tag_name = match level {
                     1 => "block:h1",
                     2 => "block:h2",
+                    4 => "block:title",
+                    5 => "block:subtitle",
                     _ => "block:h3",
                 };
                 if let Some(tag) = table.lookup(h_tag_name) {
@@ -938,6 +982,20 @@ fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
             && let Some(tag) = table.lookup("strikethrough") {
                 buffer.apply_tag(&tag, &start, iter);
             }
+        if let Some(ref family) = span.font_family {
+            let name = format!("font:{family}");
+            let tag = if let Some(existing) = table.lookup(&name) {
+                existing
+            } else {
+                let created = gtk4::TextTag::builder()
+                    .name(&name)
+                    .family(family)
+                    .build();
+                table.add(&created);
+                created
+            };
+            buffer.apply_tag(&tag, &start, iter);
+        }
         if let Some(size) = span.font_size {
             let tag = ensure_size_tag(&table, size as f64);
             buffer.apply_tag(&tag, &start, iter);
@@ -968,6 +1026,9 @@ fn span_style_from_iter(iter: &TextIter) -> Span {
             "italic" => span.italic = true,
             "underline" => span.underline = true,
             "strikethrough" => span.strikethrough = true,
+            n if n.starts_with("font:") => {
+                span.font_family = Some(n["font:".len()..].to_string());
+            }
             n if n.starts_with("size:") => {
                 if let Ok(pts) = n["size:".len()..].parse::<u8>() {
                     span.font_size = Some(pts);
@@ -1009,6 +1070,8 @@ fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
             continue;
         };
         match name.as_str() {
+            "block:title" => return Some("block:title"),
+            "block:subtitle" => return Some("block:subtitle"),
             "block:h1" => return Some("block:h1"),
             "block:h2" => return Some("block:h2"),
             "block:h3" => return Some("block:h3"),
@@ -1077,7 +1140,7 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
                             && prev.strikethrough == seg.strikethrough
                             && prev.color == seg.color
                             && prev.highlight == seg.highlight
-                            && prev.font_size == seg.font_size
+                            && prev.font_size == seg.font_size && prev.font_family == seg.font_family
                             && prev.link == seg.link
                         {
                             prev.text.push_str(&seg.text);
@@ -1185,7 +1248,7 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
                         && prev.strikethrough == seg.strikethrough
                         && prev.color == seg.color
                         && prev.highlight == seg.highlight
-                        && prev.font_size == seg.font_size
+                        && prev.font_size == seg.font_size && prev.font_family == seg.font_family
                         && prev.link == seg.link
                     {
                         prev.text.push_str(&seg.text);

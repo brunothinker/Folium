@@ -1007,104 +1007,199 @@ pub fn build_editor_view(
     *rebuild_color_popovers.borrow_mut() = Some(Rc::clone(&rebuild_impl));
     rebuild_impl();
 
+    // Static color indicator bars (like Google Docs: "A" with bar underneath).
+    let make_color_bar = |initial_hex: &str, class_name: &str| {
+        let bar = gtk4::Box::builder()
+            .width_request(16)
+            .height_request(3)
+            .halign(gtk4::Align::Center)
+            .css_classes([class_name])
+            .build();
+        let provider = gtk4::CssProvider::new();
+        provider.load_from_data(&format!(
+            ".{class_name} {{ background-color: {initial_hex}; border-radius: 1px; }}"
+        ));
+        if let Some(display) = gtk4::gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+            );
+        }
+        bar
+    };
+
+    let fg_bar = make_color_bar("currentColor", "folium-fg-indicator");
+    let fg_child = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(1)
+        .valign(gtk4::Align::Center)
+        .halign(gtk4::Align::Center)
+        .build();
+    fg_child.append(
+        &gtk4::Label::builder()
+            .use_markup(true)
+            .label("<b>A</b>")
+            .build(),
+    );
+    fg_child.append(&fg_bar);
+
     let btn_fg = gtk4::MenuButton::builder()
-        .icon_name("color-select-symbolic")
+        .child(&fg_child)
         .tooltip_text(i18n.t("toolbar.fg_color"))
         .css_classes(["flat", "circular"])
         .popover(&fg_pop)
         .build();
 
+    let bg_bar = make_color_bar("transparent", "folium-bg-indicator");
+    let bg_child = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(1)
+        .valign(gtk4::Align::Center)
+        .halign(gtk4::Align::Center)
+        .build();
+    bg_child.append(&gtk4::Image::from_icon_name("document-edit-symbolic"));
+    bg_child.append(&bg_bar);
+
     let btn_bg = gtk4::MenuButton::builder()
-        .icon_name("document-edit-symbolic")
+        .child(&bg_child)
         .tooltip_text(i18n.t("toolbar.bg_color"))
         .css_classes(["flat", "circular"])
         .popover(&bg_pop)
         .build();
 
+
     toolbar_slot.append(&btn_fg);
     toolbar_slot.append(&btn_bg);
     toolbar_slot.append(&make_sep());
 
-    for (icon, tip, align) in [
-        ("format-justify-left-symbolic", "toolbar.align_left", TextAlign::Left),
-        ("format-justify-center-symbolic", "toolbar.align_center", TextAlign::Center),
-        ("format-justify-right-symbolic", "toolbar.align_right", TextAlign::Right),
-        ("format-justify-fill-symbolic", "toolbar.align_justify", TextAlign::Justify),
-    ] {
-        let btn = make_tb_btn(icon, tip);
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        let rec = Rc::clone(&record_snapshot);
-        btn.connect_clicked(move |_| {
-            buffer_adapter::apply_alignment(&buf, align);
-            rec();
-            tv.grab_focus();
-        });
-        toolbar_slot.append(&btn);
+    // Alignment dropdown (single MenuButton with icon + label items).
+    {
+        let align_pop = gtk4::Popover::new();
+        let align_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        let align_btn = gtk4::MenuButton::builder()
+            .icon_name("format-justify-left-symbolic")
+            .tooltip_text(i18n.t("toolbar.align"))
+            .css_classes(["flat", "circular"])
+            .popover(&align_pop)
+            .build();
+
+        for (icon, label_key, align) in [
+            ("format-justify-left-symbolic", "toolbar.align_left", TextAlign::Left),
+            ("format-justify-center-symbolic", "toolbar.align_center", TextAlign::Center),
+            ("format-justify-right-symbolic", "toolbar.align_right", TextAlign::Right),
+            ("format-justify-fill-symbolic", "toolbar.align_justify", TextAlign::Justify),
+        ] {
+            let row = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(8)
+                .build();
+            row.append(&gtk4::Image::from_icon_name(icon));
+            row.append(&gtk4::Label::new(Some(i18n.t(label_key))));
+
+            let item = gtk4::Button::builder()
+                .child(&row)
+                .css_classes(["flat"])
+                .build();
+
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let rec = Rc::clone(&record_snapshot);
+            let pop = align_pop.clone();
+            let menu_btn = align_btn.clone();
+            item.connect_clicked(move |_| {
+                buffer_adapter::apply_alignment(&buf, align);
+                menu_btn.set_icon_name(icon);
+                rec();
+                pop.popdown();
+                tv.grab_focus();
+            });
+            align_box.append(&item);
+        }
+        align_pop.set_child(Some(&align_box));
+        toolbar_slot.append(&align_btn);
+    }
+
+    // Lists dropdown (single MenuButton with icon/glyph + label items).
+    {
+        let list_pop = gtk4::Popover::new();
+        let list_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        let list_btn = gtk4::MenuButton::builder()
+            .icon_name("view-list-bullet-symbolic")
+            .tooltip_text(i18n.t("toolbar.lists"))
+            .css_classes(["flat", "circular"])
+            .popover(&list_pop)
+            .build();
+
+        let make_list_row = |icon_opt: Option<&str>, glyph_opt: Option<&str>, label_key: &str| {
+            let row = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(8)
+                .build();
+            if let Some(icon) = icon_opt {
+                row.append(&gtk4::Image::from_icon_name(icon));
+            } else if let Some(glyph) = glyph_opt {
+                row.append(
+                    &gtk4::Label::builder()
+                        .label(glyph)
+                        .width_chars(2)
+                        .css_classes(["numeric"])
+                        .build(),
+                );
+            }
+            row.append(&gtk4::Label::new(Some(i18n.t(label_key))));
+            gtk4::Button::builder()
+                .child(&row)
+                .css_classes(["flat"])
+                .build()
+        };
+
+        let items: [(Option<&str>, Option<&str>, &str, u8); 5] = [
+            (Some("view-list-bullet-symbolic"), None, "toolbar.list_bullet", 0),
+            (Some("view-list-ordered-symbolic"), None, "toolbar.list_numbered", 1),
+            (None, Some("a."), "toolbar.list_alpha", 2),
+            (None, Some("A."), "toolbar.list_alpha_upper", 3),
+            (Some("checkbox-checked-symbolic"), None, "toolbar.list_check", 4),
+        ];
+
+        for (icon_opt, glyph_opt, label_key, kind) in items {
+            let item = make_list_row(icon_opt, glyph_opt, label_key);
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let pop = list_pop.clone();
+            item.connect_clicked(move |_| {
+                match kind {
+                    0 => buffer_adapter::toggle_list_prefix(&buf, "• "),
+                    1 => buffer_adapter::toggle_numbered_list(&buf),
+                    2 => buffer_adapter::toggle_alpha_list(&buf),
+                    3 => buffer_adapter::toggle_alpha_list_upper(&buf),
+                    _ => buffer_adapter::toggle_list_prefix(&buf, "☐ "),
+                }
+                pop.popdown();
+                tv.grab_focus();
+            });
+            list_box.append(&item);
+        }
+        list_pop.set_child(Some(&list_box));
+        toolbar_slot.append(&list_btn);
     }
     toolbar_slot.append(&make_sep());
 
-    let btn_bullet = make_tb_btn("view-list-bullet-symbolic", "toolbar.list_bullet");
-    {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_bullet.connect_clicked(move |_| {
-            buffer_adapter::toggle_list_prefix(&buf, "• ");
-            tv.grab_focus();
-        });
-    }
-    let btn_numbered = make_tb_btn("view-list-ordered-symbolic", "toolbar.list_numbered");
-    {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_numbered.connect_clicked(move |_| {
-            buffer_adapter::toggle_numbered_list(&buf);
-            tv.grab_focus();
-        });
-    }
-    let btn_check = make_tb_btn("checkbox-checked-symbolic", "toolbar.list_check");
-    {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_check.connect_clicked(move |_| {
-            buffer_adapter::toggle_list_prefix(&buf, "☐ ");
-            tv.grab_focus();
-        });
-    }
-    let btn_alpha = gtk4::Button::builder()
-        .label("a.")
-        .tooltip_text(i18n.t("toolbar.list_alpha"))
-        .css_classes(["flat", "circular", "numeric"])
-        .build();
-    {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_alpha.connect_clicked(move |_| {
-            buffer_adapter::toggle_alpha_list(&buf);
-            tv.grab_focus();
-        });
-    }
-    let btn_alpha_upper = gtk4::Button::builder()
-        .label("A.")
-        .tooltip_text(i18n.t("toolbar.list_alpha_upper"))
-        .css_classes(["flat", "circular", "numeric"])
-        .build();
-    {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_alpha_upper.connect_clicked(move |_| {
-            buffer_adapter::toggle_alpha_list_upper(&buf);
-            tv.grab_focus();
-        });
-    }
-    toolbar_slot.append(&btn_bullet);
-    toolbar_slot.append(&btn_numbered);
-    toolbar_slot.append(&btn_alpha);
-    toolbar_slot.append(&btn_alpha_upper);
-    toolbar_slot.append(&btn_check);
-    toolbar_slot.append(&make_sep());
-
-    // Block controls: Heading dropdown (Normal, H1, H2, H3) with hover preview, Quote, Code, Divider.
+    // Block controls: Text style dropdown (Normal, Title, Subtitle, H1-H3) with hover preview and divider.
     {
         let heading_pop = gtk4::Popover::new();
         let heading_box = gtk4::Box::builder()
@@ -1139,14 +1234,21 @@ pub fn build_editor_view(
             });
         }
 
-        for (label_key, tag_opt) in [
-            ("toolbar.normal", None),
-            ("toolbar.h3", Some("block:h3")),
-            ("toolbar.h2", Some("block:h2")),
-            ("toolbar.h1", Some("block:h1")),
+        for (label_key, tag_opt, markup_wrap) in [
+            ("toolbar.normal", None, ("<span>", "</span>")),
+            ("toolbar.title", Some("block:title"), ("<span size='xx-large' weight='bold'>", "</span>")),
+            ("toolbar.subtitle", Some("block:subtitle"), ("<span size='large' foreground='#888888'>", "</span>")),
+            ("toolbar.h1", Some("block:h1"), ("<span size='x-large' weight='bold'>", "</span>")),
+            ("toolbar.h2", Some("block:h2"), ("<span size='large' weight='bold'>", "</span>")),
+            ("toolbar.h3", Some("block:h3"), ("<span size='medium' weight='bold'>", "</span>")),
         ] {
+            let lbl = gtk4::Label::builder()
+                .use_markup(true)
+                .label(format!("{}{}{}", markup_wrap.0, i18n.t(label_key), markup_wrap.1))
+                .xalign(0.0)
+                .build();
             let item = gtk4::Button::builder()
-                .label(i18n.t(label_key))
+                .child(&lbl)
                 .css_classes(["flat"])
                 .halign(gtk4::Align::Fill)
                 .build();
@@ -1174,10 +1276,27 @@ pub fn build_editor_view(
         }
 
         heading_pop.set_child(Some(&heading_box));
+        let btn_heading_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .margin_start(8)
+            .margin_end(4)
+            .build();
+        let btn_heading_label = gtk4::Label::builder()
+            .label(i18n.t("toolbar.normal"))
+            .width_chars(10)
+            .max_width_chars(10)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        let btn_heading_arrow = gtk4::Image::from_icon_name("pan-down-symbolic");
+        btn_heading_box.append(&btn_heading_label);
+        btn_heading_box.append(&btn_heading_arrow);
+
         let btn_heading = gtk4::MenuButton::builder()
-            .label("T")
-            .tooltip_text(i18n.t("toolbar.heading"))
-            .css_classes(["flat", "circular"])
+            .child(&btn_heading_box)
+            .tooltip_text(i18n.t("toolbar.text_style"))
+            .css_classes(["flat"])
             .popover(&heading_pop)
             .build();
         toolbar_slot.append(&btn_heading);
@@ -1195,6 +1314,140 @@ pub fn build_editor_view(
         });
     }
     toolbar_slot.append(&btn_divider);
+
+    // Font family dropdown (Sans/Serif/Monospace + system fonts via Pango).
+    let btn_font_family = {
+        let font_pop = gtk4::Popover::new();
+        let font_list = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+
+        let btn_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .margin_start(8)
+            .margin_end(4)
+            .build();
+        let font_label = gtk4::Label::builder()
+            .label("Sans")
+            .width_chars(10)
+            .max_width_chars(10)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        btn_box.append(&font_label);
+        btn_box.append(&gtk4::Image::from_icon_name("pan-down-symbolic"));
+
+        let btn = gtk4::MenuButton::builder()
+            .child(&btn_box)
+            .tooltip_text(i18n.t("toolbar.font_family"))
+            .css_classes(["flat"])
+            .popover(&font_pop)
+            .build();
+
+        let mut families: Vec<String> = vec![
+            "Sans".to_string(),
+            "Serif".to_string(),
+            "Monospace".to_string(),
+        ];
+        let mut system_families: Vec<String> = text_view
+            .pango_context()
+            .list_families()
+            .into_iter()
+            .map(|f| f.name().to_string())
+            .filter(|n| !families.iter().any(|base| base.eq_ignore_ascii_case(n)))
+            .collect();
+        system_families.sort_by_key(|a| a.to_lowercase());
+        families.extend(system_families);
+
+        for family in families {
+            let lbl = gtk4::Label::builder()
+                .label(&family)
+                .xalign(0.0)
+                .build();
+            let item = gtk4::Button::builder()
+                .child(&lbl)
+                .css_classes(["flat"])
+                .halign(gtk4::Align::Fill)
+                .build();
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let pop = font_pop.clone();
+            let fl = font_label.clone();
+            let rec = Rc::clone(&record_snapshot);
+            let fam = family.clone();
+            item.connect_clicked(move |_| {
+                buffer_adapter::apply_font_family(&buf, &fam);
+                fl.set_label(&fam);
+                rec();
+                pop.popdown();
+                tv.grab_focus();
+            });
+            font_list.append(&item);
+        }
+
+        let scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .min_content_width(180)
+            .max_content_height(320)
+            .propagate_natural_height(true)
+            .child(&font_list)
+            .build();
+        font_pop.set_child(Some(&scroll));
+        btn
+    };
+
+    // Reorder toolbar_slot to match Google Docs:
+    // Undo, Redo | Text Style | Font | Size (- 12 +) | B I U S | Colors | Align, Lists | Divider
+    {
+        let mut children: Vec<gtk4::Widget> = Vec::new();
+        let mut cur = toolbar_slot.first_child();
+        while let Some(w) = cur {
+            cur = w.next_sibling();
+            children.push(w);
+        }
+        // Expected current order (20 widgets):
+        // 0:undo 1:redo 2:sep 3:B 4:I 5:U 6:S 7:sep 8:dec 9:size 10:inc 11:sep
+        // 12:fg 13:bg 14:sep 15:align 16:list 17:sep 18:heading 19:divider (20 widgets)
+        if children.len() == 20 {
+            let mut order: Vec<gtk4::Widget> = vec![
+                children[0].clone(),  // undo
+                children[1].clone(),  // redo
+                children[2].clone(),  // sep
+                children[18].clone(), // text style (Normal)
+                btn_font_family.upcast(),
+                children[7].clone(),  // sep
+                children[8].clone(),  // font dec
+                children[9].clone(),  // font size
+                children[10].clone(), // font inc
+                children[11].clone(), // sep
+                children[3].clone(),  // B
+                children[4].clone(),  // I
+                children[5].clone(),  // U
+                children[6].clone(),  // S
+                children[12].clone(), // fg
+                children[13].clone(), // bg
+                children[14].clone(), // sep
+                children[15].clone(), // align
+                children[16].clone(), // list
+                children[17].clone(), // sep
+                children[19].clone(), // divider
+            ];
+            for w in &children {
+                toolbar_slot.remove(w);
+            }
+            for w in order.drain(..) {
+                toolbar_slot.append(&w);
+            }
+        } else {
+            toolbar_slot.append(&btn_font_family);
+        }
+    }
 
 
     editor_topbar.append(&toolbar_slot);

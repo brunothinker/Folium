@@ -54,7 +54,7 @@
   "toolbar.align_justify": "Justify",
   "toolbar.list_bullet": "Bullet list",
   "toolbar.list_alpha_upper": "Uppercase alphabetical list",
-  "toolbar.list_alpha": "Alphabetical list",
+  "toolbar.list_alpha": "Lowercase alphabetical list",
   "toolbar.list_numbered": "Numbered list",
   "toolbar.list_check": "Checklist",
   "settings.autosave_title": "Auto-save",
@@ -163,5 +163,11 @@
   "trash.confirm_restore_all_body": "All folders and notes in the trash will be restored to your vault.",
   "trash.confirm_restore_all_action": "Restore all",
   "settings.title": "Settings",
-  "trash.search_placeholder": "Search in trash..."
+  "trash.search_placeholder": "Search in trash...",
+  "toolbar.align": "Alignment",
+  "toolbar.lists": "Lists",
+  "toolbar.text_style": "Text style",
+  "toolbar.title": "Title",
+  "toolbar.subtitle": "Subtitle",
+  "toolbar.font_family": "Font"
 }

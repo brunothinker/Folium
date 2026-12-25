@@ -53,8 +53,8 @@
   "toolbar.align_right": "Alinhar à direita",
   "toolbar.align_justify": "Justificar",
   "toolbar.list_bullet": "Lista com marcadores",
-  "toolbar.list_alpha_upper": "Lista alfabética (maiúsculas)",
-  "toolbar.list_alpha": "Lista alfabética",
+  "toolbar.list_alpha_upper": "Lista alfabética maiúscula",
+  "toolbar.list_alpha": "Lista alfabética minúscula",
   "toolbar.list_numbered": "Lista numerada",
   "toolbar.list_check": "Checklist",
   "settings.autosave_title": "Salvamento automático",
@@ -163,5 +163,11 @@
   "trash.confirm_restore_all_body": "Todas as pastas e notas na lixeira serão restauradas para o seu cofre.",
   "trash.confirm_restore_all_action": "Restaurar tudo",
   "settings.title": "Configurações",
-  "trash.search_placeholder": "Pesquisar na lixeira..."
+  "trash.search_placeholder": "Pesquisar na lixeira...",
+  "toolbar.align": "Alinhamento",
+  "toolbar.lists": "Listas",
+  "toolbar.text_style": "Estilo de texto",
+  "toolbar.title": "Título",
+  "toolbar.subtitle": "Subtítulo",
+  "toolbar.font_family": "Fonte"
 }
