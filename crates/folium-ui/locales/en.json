@@ -26,6 +26,8 @@
   "settings.shortcut_delete": "Delete item",
   "settings.shortcut_new_note": "New note",
   "settings.shortcut_new_folder": "New folder",
+  "settings.shortcut_zoom_in": "Zoom in",
+  "settings.shortcut_zoom_out": "Zoom out",
   "settings.tab_general": "General",
   "settings.tab_shortcuts": "Shortcuts",
   "sidebar.search_placeholder": "Search...",

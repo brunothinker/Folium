@@ -240,7 +240,15 @@ pub fn build_settings_view(
         "emblem-system-symbolic",
     );
 
-    let (sc_save_init, sc_rename_init, sc_delete_init, sc_new_note_init, sc_new_folder_init) = {
+    let (
+        sc_save_init,
+        sc_rename_init,
+        sc_delete_init,
+        sc_new_note_init,
+        sc_new_folder_init,
+        sc_zoom_in_init,
+        sc_zoom_out_init,
+    ) = {
         let st = state.borrow();
         (
             st.config.shortcuts.save_note.clone(),
@@ -248,6 +256,8 @@ pub fn build_settings_view(
             st.config.shortcuts.delete.clone(),
             st.config.shortcuts.new_note.clone(),
             st.config.shortcuts.new_folder.clone(),
+            st.config.shortcuts.zoom_in.clone(),
+            st.config.shortcuts.zoom_out.clone(),
         )
     };
 
@@ -262,6 +272,8 @@ pub fn build_settings_view(
     let sc_save_val = Rc::new(RefCell::new(sc_save_init));
     let sc_new_note_val = Rc::new(RefCell::new(sc_new_note_init));
     let sc_new_folder_val = Rc::new(RefCell::new(sc_new_folder_init));
+    let sc_zoom_in_val = Rc::new(RefCell::new(sc_zoom_in_init));
+    let sc_zoom_out_val = Rc::new(RefCell::new(sc_zoom_out_init));
 
     let save_shortcuts_now: Rc<dyn Fn()> = Rc::new({
         let state_sc = Rc::clone(state);
@@ -270,6 +282,8 @@ pub fn build_settings_view(
         let v_save = Rc::clone(&sc_save_val);
         let v_note = Rc::clone(&sc_new_note_val);
         let v_folder = Rc::clone(&sc_new_folder_val);
+        let v_zoom_in = Rc::clone(&sc_zoom_in_val);
+        let v_zoom_out = Rc::clone(&sc_zoom_out_val);
         move || {
             let mut st = state_sc.borrow_mut();
             let config_path = st.config_path.clone();
@@ -279,6 +293,8 @@ pub fn build_settings_view(
                 save_note: v_save.borrow().clone(),
                 new_note: v_note.borrow().clone(),
                 new_folder: v_folder.borrow().clone(),
+                zoom_in: v_zoom_in.borrow().clone(),
+                zoom_out: v_zoom_out.borrow().clone(),
             };
             let _ = st.config.set_shortcuts(updated, &config_path);
         }
@@ -512,12 +528,22 @@ pub fn build_settings_view(
         i18n.t("settings.shortcut_new_folder"),
         Rc::clone(&sc_new_folder_val),
     );
+    let (row_zoom_in, btn_zoom_in) = make_shortcut_row(
+        i18n.t("settings.shortcut_zoom_in"),
+        Rc::clone(&sc_zoom_in_val),
+    );
+    let (row_zoom_out, btn_zoom_out) = make_shortcut_row(
+        i18n.t("settings.shortcut_zoom_out"),
+        Rc::clone(&sc_zoom_out_val),
+    );
 
     shortcuts_group.add(&row_rename);
     shortcuts_group.add(&row_delete);
     shortcuts_group.add(&row_save);
     shortcuts_group.add(&row_new_note);
     shortcuts_group.add(&row_new_folder);
+    shortcuts_group.add(&row_zoom_in);
+    shortcuts_group.add(&row_zoom_out);
     shortcuts_page.add(&shortcuts_group);
 
     let reset_group = adw::PreferencesGroup::new();
@@ -547,11 +573,15 @@ pub fn build_settings_view(
         let v_save = Rc::clone(&sc_save_val);
         let v_note = Rc::clone(&sc_new_note_val);
         let v_folder = Rc::clone(&sc_new_folder_val);
+        let v_zoom_in = Rc::clone(&sc_zoom_in_val);
+        let v_zoom_out = Rc::clone(&sc_zoom_out_val);
         let br = btn_rename.clone();
         let bd = btn_delete.clone();
         let bs = btn_save.clone();
         let bn = btn_new_note.clone();
         let bf = btn_new_folder.clone();
+        let bzi = btn_zoom_in.clone();
+        let bzo = btn_zoom_out.clone();
 
         reset_btn.connect_clicked(move |_| {
             let dlg = adw::MessageDialog::builder()
@@ -572,11 +602,15 @@ pub fn build_settings_view(
             let v_save = Rc::clone(&v_save);
             let v_note = Rc::clone(&v_note);
             let v_folder = Rc::clone(&v_folder);
+            let v_zoom_in = Rc::clone(&v_zoom_in);
+            let v_zoom_out = Rc::clone(&v_zoom_out);
             let br = br.clone();
             let bd = bd.clone();
             let bs = bs.clone();
             let bn = bn.clone();
             let bf = bf.clone();
+            let bzi = bzi.clone();
+            let bzo = bzo.clone();
 
             dlg.connect_response(None, move |_, resp| {
                 if resp == "reset" {
@@ -587,6 +621,8 @@ pub fn build_settings_view(
                         (&v_save, &bs, &def.save_note),
                         (&v_note, &bn, &def.new_note),
                         (&v_folder, &bf, &def.new_folder),
+                        (&v_zoom_in, &bzi, &def.zoom_in),
+                        (&v_zoom_out, &bzo, &def.zoom_out),
                     ] {
                         *val.borrow_mut() = new_label.clone();
                         btn.remove_css_class("suggested-action");

@@ -26,6 +26,8 @@
   "settings.shortcut_delete": "Excluir item",
   "settings.shortcut_new_note": "Nova nota",
   "settings.shortcut_new_folder": "Nova pasta",
+  "settings.shortcut_zoom_in": "Aumentar zoom",
+  "settings.shortcut_zoom_out": "Diminuir zoom",
   "settings.tab_general": "Geral",
   "settings.tab_shortcuts": "Atalhos",
   "sidebar.search_placeholder": "Pesquisar...",

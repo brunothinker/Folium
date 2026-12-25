@@ -1483,6 +1483,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let active_fmt_k = Rc::clone(&editor.active_format);
         let fmt_ov_k = Rc::clone(&editor.format_override);
         let sync_fmt_k = Rc::clone(&editor.sync_format_ui);
+        let zoom_in_k = editor.zoom_in_btn.clone();
+        let zoom_out_k = editor.zoom_out_btn.clone();
+        let zoom_reset_k = editor.zoom_reset_btn.clone();
 
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let in_text_input = gtk4::prelude::GtkWindowExt::focus(&window_k)
@@ -1513,6 +1516,31 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             if key_matches_shortcut(key, mods, &shortcuts.new_folder) {
                 open_create_k(false);
+                return gtk4::glib::Propagation::Stop;
+            }
+            if key_matches_shortcut(key, mods, &shortcuts.zoom_in)
+                || (mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+                    && matches!(
+                        key,
+                        gtk4::gdk::Key::plus
+                            | gtk4::gdk::Key::equal
+                            | gtk4::gdk::Key::KP_Add
+                    ))
+            {
+                zoom_in_k.emit_clicked();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if key_matches_shortcut(key, mods, &shortcuts.zoom_out)
+                || (mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+                    && matches!(key, gtk4::gdk::Key::minus | gtk4::gdk::Key::KP_Subtract))
+            {
+                zoom_out_k.emit_clicked();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+                && matches!(key, gtk4::gdk::Key::_0 | gtk4::gdk::Key::KP_0)
+            {
+                zoom_reset_k.emit_clicked();
                 return gtk4::glib::Propagation::Stop;
             }
             if key_matches_shortcut(key, mods, "Ctrl+B") {

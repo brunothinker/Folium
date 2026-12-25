@@ -55,6 +55,14 @@ fn default_shortcut_new_folder() -> String {
     "Ctrl+Shift+N".to_string()
 }
 
+fn default_shortcut_zoom_in() -> String {
+    "Ctrl+=".to_string()
+}
+
+fn default_shortcut_zoom_out() -> String {
+    "Ctrl+-".to_string()
+}
+
 /// Customizable keyboard shortcuts stored in `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutsConfig {
@@ -72,6 +80,12 @@ pub struct ShortcutsConfig {
 
     #[serde(default = "default_shortcut_new_folder")]
     pub new_folder: String,
+
+    #[serde(default = "default_shortcut_zoom_in")]
+    pub zoom_in: String,
+
+    #[serde(default = "default_shortcut_zoom_out")]
+    pub zoom_out: String,
 }
 
 impl Default for ShortcutsConfig {
@@ -82,6 +96,8 @@ impl Default for ShortcutsConfig {
             delete: default_shortcut_delete(),
             new_note: default_shortcut_new_note(),
             new_folder: default_shortcut_new_folder(),
+            zoom_in: default_shortcut_zoom_in(),
+            zoom_out: default_shortcut_zoom_out(),
         }
     }
 }

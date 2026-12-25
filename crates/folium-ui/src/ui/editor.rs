@@ -30,6 +30,9 @@ pub struct EditorView {
     pub active_format: Rc<RefCell<buffer_adapter::ActiveFormat>>,
     pub format_override: Rc<RefCell<bool>>,
     pub sync_format_ui: Rc<dyn Fn()>,
+    pub zoom_in_btn: gtk4::Button,
+    pub zoom_out_btn: gtk4::Button,
+    pub zoom_reset_btn: gtk4::Button,
 }
 
 pub fn install_editor_css() {
@@ -1666,7 +1669,7 @@ pub fn build_editor_view(
 
     let topbar_bottom_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
 
-    // Bottom bar: find-in-note (left), zoom (center), word/char stats (right).
+    // Bottom bar: zoom (left), word/char stats (center), find-in-note (right).
     let status_bar = gtk4::CenterBox::builder()
         .margin_top(6)
         .margin_bottom(6)
@@ -1899,7 +1902,7 @@ pub fn build_editor_view(
     let lbl_chars_unit = i18n.t("editor.chars").to_string();
     let stats_label = gtk4::Label::builder()
         .label(format!("0 {lbl_words_unit} • 0 {lbl_chars_unit}"))
-        .xalign(1.0)
+        .xalign(0.5)
         .valign(gtk4::Align::Center)
         .css_classes(["caption", "dim-label", "numeric"])
         .build();
@@ -2093,8 +2096,8 @@ pub fn build_editor_view(
     zoom_box.append(&zoom_reset_btn);
 
     status_bar.set_start_widget(Some(&find_box));
-    status_bar.set_center_widget(Some(&zoom_box));
-    status_bar.set_end_widget(Some(&stats_label));
+    status_bar.set_center_widget(Some(&stats_label));
+    status_bar.set_end_widget(Some(&zoom_box));
 
     let editor_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -2300,5 +2303,8 @@ pub fn build_editor_view(
         active_format,
         format_override,
         sync_format_ui,
+        zoom_in_btn,
+        zoom_out_btn,
+        zoom_reset_btn,
     }
 }
