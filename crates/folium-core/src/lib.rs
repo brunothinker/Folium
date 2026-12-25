@@ -3,7 +3,7 @@ pub mod error;
 pub mod models;
 pub mod storage;
 
-pub use config::{AppConfig, AutoSaveMode, ShortcutsConfig, ThemeMode};
+pub use config::{AppConfig, AutoSaveMode, ShortcutsConfig, SortOrder, ThemeMode};
 pub use error::FoliumError;
 pub use models::{Block, Folder, Note, Span, TextAlign};
 pub use storage::Vault;

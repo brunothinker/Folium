@@ -1,7 +1,8 @@
+type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use folium_core::{AutoSaveMode, TextAlign};
+use folium_core::{AutoSaveMode, Block, TextAlign};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -86,18 +87,12 @@ pub fn build_editor_view(
 
     let title_entry = gtk4::Entry::builder()
         .placeholder_text(i18n.t("editor.note_title_placeholder"))
-        .width_chars(14)
-        .max_width_chars(16)
+        .width_chars(24)
+        .max_width_chars(48)
+        .xalign(0.5)
         .hexpand(false)
-        .visible(false)
+        .visible(true)
         .css_classes(["title-4", "flat"])
-        .build();
-
-    let topbar_sep = gtk4::Separator::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .margin_top(4)
-        .margin_bottom(4)
-        .visible(false)
         .build();
 
     let buffer = gtk4::TextBuffer::new(None);
@@ -105,10 +100,10 @@ pub fn build_editor_view(
     let text_view = gtk4::TextView::builder()
         .buffer(&buffer)
         .wrap_mode(gtk4::WrapMode::WordChar)
-        .top_margin(32)
-        .bottom_margin(48)
-        .left_margin(40)
-        .right_margin(40)
+        .top_margin(56)
+        .bottom_margin(56)
+        .left_margin(56)
+        .right_margin(56)
         .vexpand(true)
         .hexpand(true)
         .css_classes(["folium-page-view"])
@@ -155,23 +150,144 @@ pub fn build_editor_view(
             .build()
     };
 
+    // Snapshot-based Undo/Redo preserving inline formatting and alignment.
+    buffer.set_enable_undo(false);
+    let undo_stack: Rc<RefCell<Vec<Vec<Block>>>> = Rc::new(RefCell::new(Vec::new()));
+    let redo_stack: Rc<RefCell<Vec<Vec<Block>>>> = Rc::new(RefCell::new(Vec::new()));
+    let is_restoring_history = Rc::new(RefCell::new(false));
+    let last_snapshot: Rc<RefCell<Vec<Block>>> =
+        Rc::new(RefCell::new(buffer_adapter::save_buffer_to_blocks(&buffer)));
+
+    let do_undo: Rc<dyn Fn()> = {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        let us = Rc::clone(&undo_stack);
+        let rs = Rc::clone(&redo_stack);
+        let flag = Rc::clone(&is_restoring_history);
+        let last = Rc::clone(&last_snapshot);
+        Rc::new(move || {
+            let prev = us.borrow_mut().pop();
+            if let Some(blocks) = prev {
+                let current = buffer_adapter::save_buffer_to_blocks(&buf);
+                rs.borrow_mut().push(current);
+                let cursor_off = buf.cursor_position();
+                *flag.borrow_mut() = true;
+                buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                let max_off = buf.end_iter().offset();
+                let target_iter = buf.iter_at_offset(cursor_off.clamp(0, max_off));
+                buf.place_cursor(&target_iter);
+                *last.borrow_mut() = blocks;
+                *flag.borrow_mut() = false;
+                tv.queue_draw();
+            }
+            tv.grab_focus();
+        })
+    };
+
+    let do_redo: Rc<dyn Fn()> = {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        let us = Rc::clone(&undo_stack);
+        let rs = Rc::clone(&redo_stack);
+        let flag = Rc::clone(&is_restoring_history);
+        let last = Rc::clone(&last_snapshot);
+        Rc::new(move || {
+            let next = rs.borrow_mut().pop();
+            if let Some(blocks) = next {
+                let current = buffer_adapter::save_buffer_to_blocks(&buf);
+                us.borrow_mut().push(current);
+                let cursor_off = buf.cursor_position();
+                *flag.borrow_mut() = true;
+                buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                let max_off = buf.end_iter().offset();
+                let target_iter = buf.iter_at_offset(cursor_off.clamp(0, max_off));
+                buf.place_cursor(&target_iter);
+                *last.borrow_mut() = blocks;
+                *flag.borrow_mut() = false;
+                tv.queue_draw();
+            }
+            tv.grab_focus();
+        })
+    };
+
+    let last_note_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let record_snapshot: Rc<dyn Fn()> = {
+        let buf = buffer.clone();
+        let us = Rc::clone(&undo_stack);
+        let rs = Rc::clone(&redo_stack);
+        let flag = Rc::clone(&is_restoring_history);
+        let last = Rc::clone(&last_snapshot);
+        let lnid = Rc::clone(&last_note_id);
+        let st_rec = Rc::clone(state);
+        Rc::new(move || {
+            if *flag.borrow() {
+                return;
+            }
+            let active_id = st_rec
+                .borrow()
+                .active_note
+                .as_ref()
+                .map(|n| n.id.clone());
+            let current = buffer_adapter::save_buffer_to_blocks(&buf);
+            if *lnid.borrow() != active_id {
+                *lnid.borrow_mut() = active_id;
+                us.borrow_mut().clear();
+                rs.borrow_mut().clear();
+                *last.borrow_mut() = current;
+                return;
+            }
+            let prev = last.borrow().clone();
+            if prev != current {
+                us.borrow_mut().push(prev);
+                if us.borrow().len() > 100 {
+                    us.borrow_mut().remove(0);
+                }
+                rs.borrow_mut().clear();
+                *last.borrow_mut() = current;
+            }
+        })
+    };
+
+    {
+        let rec = Rc::clone(&record_snapshot);
+        buffer.connect_changed(move |_| {
+            rec();
+        });
+    }
+
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let undo_fn = Rc::clone(&do_undo);
+        let redo_fn = Rc::clone(&do_redo);
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
+            let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+            if ctrl && !shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("z")).unwrap_or(false) {
+                undo_fn();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if ctrl
+                && (key.name().as_deref().map(|n| n.eq_ignore_ascii_case("y")).unwrap_or(false)
+                    || (shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("z")).unwrap_or(false)))
+            {
+                redo_fn();
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        text_view.add_controller(key_ctrl);
+    }
+
     let btn_undo = make_tb_btn("edit-undo-symbolic", "toolbar.undo");
     let btn_redo = make_tb_btn("edit-redo-symbolic", "toolbar.redo");
     {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_undo.connect_clicked(move |_| {
-            buf.undo();
-            tv.grab_focus();
-        });
+        let undo_fn = Rc::clone(&do_undo);
+        btn_undo.connect_clicked(move |_| undo_fn());
     }
     {
-        let buf = buffer.clone();
-        let tv = text_view.clone();
-        btn_redo.connect_clicked(move |_| {
-            buf.redo();
-            tv.grab_focus();
-        });
+        let redo_fn = Rc::clone(&do_redo);
+        btn_redo.connect_clicked(move |_| redo_fn());
     }
     toolbar_slot.append(&btn_undo);
     toolbar_slot.append(&btn_redo);
@@ -186,8 +302,10 @@ pub fn build_editor_view(
         let btn = make_tb_btn(icon, tip);
         let buf = buffer.clone();
         let tv = text_view.clone();
+        let rec = Rc::clone(&record_snapshot);
         btn.connect_clicked(move |_| {
             buffer_adapter::toggle_inline_tag(&buf, tag);
+            rec();
             tv.grab_focus();
         });
         toolbar_slot.append(&btn);
@@ -260,7 +378,7 @@ pub fn build_editor_view(
     ];
     for &pts in preset_sizes {
         let item = gtk4::Button::builder()
-            .label(&format_font_size(pts))
+            .label(format_font_size(pts))
             .css_classes(["flat"])
             .build();
 
@@ -281,11 +399,13 @@ pub fn build_editor_view(
         let buf = buffer.clone();
         let tv = text_view.clone();
         let pop = font_size_pop.clone();
+        let rec = Rc::clone(&record_snapshot);
         item.connect_clicked(move |_| {
             *comm.borrow_mut() = true;
             *sz.borrow_mut() = pts;
             lbl.set_label(&format_font_size(pts));
             buffer_adapter::apply_font_size(&buf, pts);
+            rec();
             let p = pop.clone();
             let t = tv.clone();
             gtk4::glib::idle_add_local_once(move || {
@@ -310,11 +430,14 @@ pub fn build_editor_view(
         let lbl = font_size_label.clone();
         let buf = buffer.clone();
         let tv = text_view.clone();
+        let rec = Rc::clone(&record_snapshot);
         btn_font_dec.connect_clicked(move |_| {
             let mut v = sz.borrow_mut();
             *v = (*v - 1.0).max(8.0);
             lbl.set_label(&format_font_size(*v));
             buffer_adapter::apply_font_size(&buf, *v);
+            drop(v);
+            rec();
             tv.grab_focus();
         });
     }
@@ -323,11 +446,14 @@ pub fn build_editor_view(
         let lbl = font_size_label.clone();
         let buf = buffer.clone();
         let tv = text_view.clone();
+        let rec = Rc::clone(&record_snapshot);
         btn_font_inc.connect_clicked(move |_| {
             let mut v = sz.borrow_mut();
             *v = (*v + 1.0).min(144.0);
             lbl.set_label(&format_font_size(*v));
             buffer_adapter::apply_font_size(&buf, *v);
+            drop(v);
+            rec();
             tv.grab_focus();
         });
     }
@@ -381,12 +507,13 @@ pub fn build_editor_view(
 
     let i18n_dialog = Rc::clone(i18n);
     let open_custom_color_window = {
+        let rec_custom = Rc::clone(&record_snapshot);
         let window_parent = window.clone();
         let push_recent = Rc::clone(&push_recent);
         move |is_fg: bool,
               buf: gtk4::TextBuffer,
               tv: gtk4::TextView,
-              rebuild_ref: Rc<RefCell<Option<Rc<dyn Fn()>>>>| {
+              rebuild_ref: RebuildFn| {
             let dlg = adw::Window::builder()
                 .title(i18n_dialog.t("color.choose_title"))
                 .transient_for(&window_parent)
@@ -435,6 +562,7 @@ pub fn build_editor_view(
                 let d = dlg.clone();
                 let ch = chooser.clone();
                 let pr = Rc::clone(&push_recent);
+                let rec_c = Rc::clone(&rec_custom);
                 select_btn.connect_clicked(move |_| {
                     #[allow(deprecated)]
                     let rgba = ch.rgba();
@@ -449,6 +577,7 @@ pub fn build_editor_view(
                     } else {
                         buffer_adapter::apply_background(&buf, &hex);
                     }
+                    rec_c();
                     if let Some(ref f) = *rebuild_ref.borrow() {
                         f();
                     }
@@ -465,7 +594,7 @@ pub fn build_editor_view(
     let fg_pop = gtk4::Popover::new();
     let bg_pop = gtk4::Popover::new();
 
-    let rebuild_color_popovers: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild_color_popovers: RebuildFn = Rc::new(RefCell::new(None));
     let rebuild_impl: Rc<dyn Fn()> = {
         let fg_pop = fg_pop.clone();
         let bg_pop = bg_pop.clone();
@@ -477,6 +606,7 @@ pub fn build_editor_view(
         let push_recent = Rc::clone(&push_recent);
         let open_custom = Rc::clone(&open_custom_color_window);
         let rebuild_self = Rc::clone(&rebuild_color_popovers);
+        let rec_rb = Rc::clone(&record_snapshot);
         let lbl_recent = i18n.t("color.recent").to_string();
         let lbl_remove_fg = i18n.t("color.remove_fg").to_string();
         let lbl_remove_bg = i18n.t("color.remove_bg").to_string();
@@ -584,8 +714,10 @@ pub fn build_editor_view(
                         let b = buf.clone();
                         let t = tv.clone();
                         let p = pop.clone();
+                        let rec_c = Rc::clone(&rec_rb);
                         clear_btn.connect_clicked(move |_| {
                             buffer_adapter::clear_color(&b, if is_fg { "fg:" } else { "bg:" });
+                            rec_c();
                             p.popdown();
                             t.grab_focus();
                         });
@@ -649,8 +781,10 @@ pub fn build_editor_view(
         let btn = make_tb_btn(icon, tip);
         let buf = buffer.clone();
         let tv = text_view.clone();
+        let rec = Rc::clone(&record_snapshot);
         btn.connect_clicked(move |_| {
             buffer_adapter::apply_alignment(&buf, align);
+            rec();
             tv.grab_focus();
         });
         toolbar_slot.append(&btn);
@@ -688,12 +822,180 @@ pub fn build_editor_view(
     toolbar_slot.append(&btn_numbered);
     toolbar_slot.append(&btn_check);
 
-    editor_topbar.append(&title_entry);
-    editor_topbar.append(&topbar_sep);
     editor_topbar.append(&toolbar_slot);
     top_bars_size_group.add_widget(&editor_topbar);
 
     let topbar_bottom_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+
+    // Status bar with live word/character count and zoom controls.
+    let status_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .margin_top(4)
+        .margin_bottom(4)
+        .margin_start(14)
+        .margin_end(14)
+        .build();
+
+    let lbl_words_unit = i18n.t("editor.words").to_string();
+    let lbl_chars_unit = i18n.t("editor.chars").to_string();
+    let stats_label = gtk4::Label::builder()
+        .label(format!("0 {lbl_words_unit} • 0 {lbl_chars_unit}"))
+        .xalign(0.0)
+        .hexpand(true)
+        .css_classes(["caption", "dim-label", "numeric"])
+        .build();
+
+    {
+        let stats_lbl = stats_label.clone();
+        let lw = lbl_words_unit.clone();
+        let lc = lbl_chars_unit.clone();
+        buffer.connect_changed(move |buf| {
+            let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            let words = text.split_whitespace().count();
+            let chars = text.chars().count();
+            stats_lbl.set_label(&format!("{words} {lw} • {chars} {lc}"));
+        });
+    }
+
+    let zoom_pct = Rc::new(RefCell::new(150.0f64));
+    let zoom_css = gtk4::CssProvider::new();
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &zoom_css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        );
+    }
+
+    let zoom_reset_btn = gtk4::Button::builder()
+        .label("150%")
+        .tooltip_text(i18n.t("editor.zoom_reset"))
+        .css_classes(["flat", "caption", "numeric"])
+        .build();
+
+    let zoom_adj = gtk4::Adjustment::new(150.0, 50.0, 250.0, 10.0, 25.0, 0.0);
+    let zoom_scale = gtk4::Scale::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .adjustment(&zoom_adj)
+        .draw_value(false)
+        .width_request(110)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let page_frame = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .width_request(794)
+        .margin_top(36)
+        .margin_bottom(32)
+        .margin_start(32)
+        .margin_end(32)
+        .css_classes(["folium-page"])
+        .build();
+    page_frame.append(&text_view);
+
+    let apply_zoom: Rc<dyn Fn(f64)> = {
+        let zp = Rc::clone(&zoom_pct);
+        let zcss = zoom_css.clone();
+        let zbtn = zoom_reset_btn.clone();
+        let zscale = zoom_scale.clone();
+        let pf = page_frame.clone();
+        let tv = text_view.clone();
+        Rc::new(move |val: f64| {
+            let clamped = val.clamp(50.0, 250.0).round();
+            *zp.borrow_mut() = clamped;
+            let factor = clamped / 100.0;
+
+            let scaled_width = (794.0 * factor).round() as i32;
+            pf.set_width_request(scaled_width);
+
+            let scaled_margin = (56.0 * factor).round() as i32;
+            tv.set_top_margin(scaled_margin);
+            tv.set_bottom_margin(scaled_margin);
+            tv.set_left_margin(scaled_margin);
+            tv.set_right_margin(scaled_margin);
+
+            let pt = (12.0 * factor).round();
+            zcss.load_from_data(&format!(
+                ".folium-page-view {{ font-size: {pt}pt; }}"
+            ));
+
+            zbtn.set_label(&format!("{}%", clamped as i32));
+            if (zscale.value() - clamped).abs() > 0.5 {
+                zscale.set_value(clamped);
+            }
+        })
+    };
+
+    let zoom_out_btn = gtk4::Button::builder()
+        .icon_name("zoom-out-symbolic")
+        .tooltip_text(i18n.t("editor.zoom_out"))
+        .css_classes(["flat", "circular"])
+        .build();
+    let zoom_in_btn = gtk4::Button::builder()
+        .icon_name("zoom-in-symbolic")
+        .tooltip_text(i18n.t("editor.zoom_in"))
+        .css_classes(["flat", "circular"])
+        .build();
+
+    {
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        zoom_out_btn.connect_clicked(move |_| {
+            let cur = *zp.borrow();
+            az(cur - 10.0);
+        });
+    }
+    {
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        zoom_in_btn.connect_clicked(move |_| {
+            let cur = *zp.borrow();
+            az(cur + 10.0);
+        });
+    }
+    apply_zoom(150.0);
+
+    {
+        let az = Rc::clone(&apply_zoom);
+        zoom_reset_btn.connect_clicked(move |_| az(100.0));
+    }
+    {
+        let az = Rc::clone(&apply_zoom);
+        zoom_scale.connect_value_changed(move |s| az(s.value()));
+    }
+    {
+        let scroll_ctrl = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        scroll_ctrl.connect_scroll(move |ctrl, _, dy| {
+            let state = ctrl.current_event_state();
+            if state.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+                let delta = if dy < 0.0 { 10.0 } else { -10.0 };
+                let cur = *zp.borrow();
+                az(cur + delta);
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        text_view.add_controller(scroll_ctrl);
+    }
+
+    let zoom_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(2)
+        .valign(gtk4::Align::Center)
+        .build();
+    zoom_box.append(&zoom_out_btn);
+    zoom_box.append(&zoom_scale);
+    zoom_box.append(&zoom_in_btn);
+    zoom_box.append(&zoom_reset_btn);
+
+    status_bar.append(&stats_label);
+    status_bar.append(&zoom_box);
 
     let editor_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -702,28 +1004,16 @@ pub fn build_editor_view(
     editor_box.append(&topbar_bottom_sep);
     editor_box.append(
         &gtk4::ScrolledWindow::builder()
-            .child(&{
-                let page_frame = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Vertical)
-                    .halign(gtk4::Align::Center)
-                    .hexpand(true)
-                    .vexpand(true)
-                    .width_request(1080)
-                    .margin_top(36)
-                    .margin_bottom(48)
-                    .margin_start(32)
-                    .margin_end(32)
-                    .css_classes(["folium-page"])
-                    .build();
-                page_frame.append(&text_view);
-                page_frame
-            })
+            .child(&page_frame)
             .vexpand(true)
             .build(),
     );
+    editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    editor_box.append(&status_bar);
 
     let toolbar = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&title_entry));
     let save_btn = gtk4::Button::builder()
         .label(i18n.t("editor.save"))
         .css_classes(["suggested-action"])

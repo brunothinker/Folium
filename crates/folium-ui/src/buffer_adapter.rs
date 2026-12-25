@@ -8,11 +8,10 @@ use gtk4::{Justification, TextBuffer, TextIter, TextTag, TextTagTable};
 /// Dynamic tags (`size:N`, `fg:#RRGGBB`, `bg:#RRGGBB`) are created on demand.
 pub fn init_tag_table(table: &TextTagTable) {
     let ensure = |tag: TextTag| {
-        if let Some(name) = tag.name() {
-            if table.lookup(&name).is_none() {
+        if let Some(name) = tag.name()
+            && table.lookup(&name).is_none() {
                 table.add(&tag);
             }
-        }
     };
 
     ensure(
@@ -97,11 +96,10 @@ fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter
     let table = buffer.tag_table();
     let mut to_remove = Vec::new();
     table.foreach(|tag| {
-        if let Some(name) = tag.name() {
-            if name.starts_with(prefix) {
+        if let Some(name) = tag.name()
+            && name.starts_with(prefix) {
                 to_remove.push(tag.clone());
             }
-        }
     });
     for tag in to_remove {
         buffer.remove_tag(&tag, start, end);
@@ -269,11 +267,10 @@ pub fn toggle_checkbox_at_iter(buffer: &TextBuffer, iter: &TextIter) -> bool {
     if let Some(new_prefix) = replacement {
         let mut size_tags = Vec::new();
         for tag in line_start.tags() {
-            if let Some(name) = tag.name() {
-                if name.starts_with("size:") {
+            if let Some(name) = tag.name()
+                && name.starts_with("size:") {
                     size_tags.push(tag.clone());
                 }
-            }
         }
         let mut prefix_end = line_start;
         prefix_end.forward_chars(2);
@@ -349,20 +346,18 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
         }
     } else {
         let mut next_num = 1usize;
-        if start_line > 0 {
-            if let Some(prev_start) = buffer.iter_at_line(start_line - 1) {
+        if start_line > 0
+            && let Some(prev_start) = buffer.iter_at_line(start_line - 1) {
                 let mut prev_end = prev_start;
                 if !prev_end.ends_line() {
                     prev_end.forward_to_line_end();
                 }
                 let prev_text = buffer.text(&prev_start, &prev_end, false);
-                if let Some(dot_pos) = prev_text.find(". ") {
-                    if let Ok(n) = prev_text[..dot_pos].parse::<usize>() {
+                if let Some(dot_pos) = prev_text.find(". ")
+                    && let Ok(n) = prev_text[..dot_pos].parse::<usize>() {
                         next_num = n + 1;
                     }
-                }
             }
-        }
 
         for line in start_line..=end_line {
             let Some(mut line_start) = buffer.iter_at_line(line) else {
@@ -463,26 +458,22 @@ fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
         buffer.insert(iter, &span.text);
         let start = buffer.iter_at_offset(start_offset);
 
-        if span.bold {
-            if let Some(tag) = table.lookup("bold") {
+        if span.bold
+            && let Some(tag) = table.lookup("bold") {
                 buffer.apply_tag(&tag, &start, iter);
             }
-        }
-        if span.italic {
-            if let Some(tag) = table.lookup("italic") {
+        if span.italic
+            && let Some(tag) = table.lookup("italic") {
                 buffer.apply_tag(&tag, &start, iter);
             }
-        }
-        if span.underline {
-            if let Some(tag) = table.lookup("underline") {
+        if span.underline
+            && let Some(tag) = table.lookup("underline") {
                 buffer.apply_tag(&tag, &start, iter);
             }
-        }
-        if span.strikethrough {
-            if let Some(tag) = table.lookup("strikethrough") {
+        if span.strikethrough
+            && let Some(tag) = table.lookup("strikethrough") {
                 buffer.apply_tag(&tag, &start, iter);
             }
-        }
         if let Some(size) = span.font_size {
             let tag = ensure_size_tag(&table, size as f64);
             buffer.apply_tag(&tag, &start, iter);

@@ -2,16 +2,182 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use folium_core::{Folder, Note, Vault};
+use folium_core::{Block, Folder, Note, Vault};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use crate::state::{AppState, RefreshCallback, now_unix};
 
+fn format_relative_short(ts: i64, now: i64, now_label: &str) -> String {
+    let diff = (now - ts).max(0);
+    if diff < 60 {
+        now_label.to_string()
+    } else if diff < 3_600 {
+        format!("{}m", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h", diff / 3_600)
+    } else if diff < 604_800 {
+        format!("{}d", diff / 86_400)
+    } else if diff < 2_592_000 {
+        format!("{}sem", diff / 604_800)
+    } else if diff < 31_536_000 {
+        format!("{}mês", diff / 2_592_000)
+    } else {
+        format!("{}a", diff / 31_536_000)
+    }
+}
+
+fn format_timestamp_full(ts: i64) -> String {
+    gtk4::glib::DateTime::from_unix_local(ts)
+        .and_then(|dt| dt.format("%d/%m/%Y %H:%M"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|_| ts.to_string())
+}
+
+fn count_note_stats(note: &Note) -> (usize, usize) {
+    let mut words = 0usize;
+    let mut chars = 0usize;
+    for block in &note.blocks {
+        match block {
+            Block::Paragraph { spans, .. }
+            | Block::Heading { spans, .. }
+            | Block::BulletItem { spans }
+            | Block::NumberedItem { spans }
+            | Block::ChecklistItem { spans, .. }
+            | Block::Quote { spans } => {
+                for span in spans {
+                    words += span.text.split_whitespace().count();
+                    chars += span.text.chars().count();
+                }
+            }
+            Block::Code { code, .. } => {
+                words += code.split_whitespace().count();
+                chars += code.chars().count();
+            }
+            Block::Divider | Block::Image { .. } => {}
+        }
+    }
+    (words, chars)
+}
+
+fn show_note_info_dialog(
+    window: &adw::ApplicationWindow,
+    note: &Note,
+    folders: &[Folder],
+    state: &Rc<RefCell<AppState>>,
+) {
+    let (
+        title_txt,
+        lbl_name,
+        lbl_location,
+        lbl_root,
+        lbl_size,
+        lbl_words,
+        lbl_chars,
+        lbl_created,
+        lbl_modified,
+        lbl_accessed,
+        lbl_close,
+        size_bytes,
+    ) = {
+        let st = state.borrow();
+        let size_bytes = st
+            .vault
+            .as_ref()
+            .and_then(|v| std::fs::metadata(v.notes_dir().join(format!("{}.json", note.id))).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        (
+            st.i18n.t("info.title").to_string(),
+            st.i18n.t("info.name").to_string(),
+            st.i18n.t("info.location").to_string(),
+            st.i18n.t("info.vault_root").to_string(),
+            st.i18n.t("info.size").to_string(),
+            st.i18n.t("info.words").to_string(),
+            st.i18n.t("info.chars").to_string(),
+            st.i18n.t("info.created").to_string(),
+            st.i18n.t("info.modified").to_string(),
+            st.i18n.t("info.last_accessed").to_string(),
+            st.i18n.t("info.close").to_string(),
+            size_bytes,
+        )
+    };
+
+    let size_str = if size_bytes < 1024 {
+        format!("{size_bytes} B")
+    } else if size_bytes < 1024 * 1024 {
+        format!("{:.1} KB", size_bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", size_bytes as f64 / (1024.0 * 1024.0))
+    };
+    let (words, chars) = count_note_stats(note);
+
+    let location = note
+        .folder_id
+        .as_deref()
+        .and_then(|fid| folders.iter().find(|f| f.id == fid).map(|f| f.name.clone()))
+        .unwrap_or(lbl_root);
+
+    let accessed_ts = note.last_accessed_at.unwrap_or(note.updated_at);
+
+    let dlg = adw::Window::builder()
+        .title(&title_txt)
+        .transient_for(window)
+        .modal(true)
+        .default_width(380)
+        .resizable(false)
+        .build();
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    let close_btn = gtk4::Button::builder()
+        .label(&lbl_close)
+        .css_classes(["suggested-action"])
+        .build();
+    header.pack_end(&close_btn);
+    toolbar.add_top_bar(&header);
+
+    let list = gtk4::ListBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .margin_top(16)
+        .margin_bottom(20)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+
+    let add_row = |title: &str, value: String| {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(&value)
+            .subtitle_selectable(true)
+            .build();
+        list.append(&row);
+    };
+
+    add_row(&lbl_name, note.title.clone());
+    add_row(&lbl_location, location);
+    add_row(&lbl_size, format!("{size_str} • {words} {lbl_words} • {chars} {lbl_chars}"));
+    add_row(&lbl_created, format_timestamp_full(note.created_at));
+    add_row(&lbl_modified, format_timestamp_full(note.updated_at));
+    add_row(&lbl_accessed, format_timestamp_full(accessed_ts));
+
+    toolbar.set_content(Some(&list));
+    dlg.set_content(Some(&toolbar));
+
+    let dlg_c = dlg.clone();
+    close_btn.connect_clicked(move |_| dlg_c.close());
+    dlg.present();
+}
+
 pub fn start_inline_rename(
     row: &adw::ActionRow,
     current_name: &str,
+    icon_name: &str,
     on_commit: impl Fn(String) + 'static,
     on_cancel: impl Fn() + 'static,
 ) {
@@ -104,7 +270,7 @@ pub fn start_inline_rename(
         .margin_top(4)
         .margin_bottom(4)
         .build();
-    let icon = gtk4::Image::from_icon_name("document-edit-symbolic");
+    let icon = gtk4::Image::from_icon_name(icon_name);
     edit_box.append(&icon);
     edit_box.append(&entry);
     row.set_child(Some(&edit_box));
@@ -192,11 +358,10 @@ fn is_descendant_folder(folders: &[Folder], folder_id: &str, potential_parent: &
 pub fn handle_note_drop(vault: &Vault, payload: &str, target_folder_id: Option<String>) -> bool {
     if let Some(folder_id) = payload.strip_prefix("folder:") {
         if let Ok(mut folders) = vault.load_folders() {
-            if let Some(ref target) = target_folder_id {
-                if is_descendant_folder(&folders, folder_id, target) {
+            if let Some(ref target) = target_folder_id
+                && is_descendant_folder(&folders, folder_id, target) {
                     return false;
                 }
-            }
             if let Some(f) = folders.iter_mut().find(|f| f.id == folder_id) {
                 if f.parent_id != target_folder_id {
                     f.parent_id = target_folder_id;
@@ -422,6 +587,7 @@ pub fn populate_tree_level(
             start_inline_rename(
                 &row_f,
                 &f_current_name,
+                "folder-symbolic",
                 move |new_name| {
                     if let Some(ref vault) = state_c.borrow().vault {
                         let _ = vault.rename_folder(&fid, &new_name);
@@ -543,6 +709,18 @@ pub fn populate_tree_level(
         prefix_box.append(&note_icon);
         row.add_prefix(&prefix_box);
 
+        let accessed_ts = note.last_accessed_at.unwrap_or(note.updated_at);
+        let time_now_label = state.borrow().i18n.t("time.now").to_string();
+        let short_time = format_relative_short(accessed_ts, now_unix(), &time_now_label);
+        let time_label = gtk4::Label::builder()
+            .label(&short_time)
+            .tooltip_text(format_timestamp_full(accessed_ts))
+            .valign(gtk4::Align::Center)
+            .margin_end(4)
+            .css_classes(["caption", "dim-label", "numeric"])
+            .build();
+        row.add_suffix(&time_label);
+
         let ctx_popover = gtk4::Popover::new();
         ctx_popover.set_parent(&row);
         ctx_popover.set_has_arrow(false);
@@ -564,10 +742,11 @@ pub fn populate_tree_level(
             .margin_end(4)
             .build();
 
-        let (lbl_rename, lbl_delete, sc_rename, sc_delete) = {
+        let (lbl_rename, lbl_info, lbl_delete, sc_rename, sc_delete) = {
             let st = state.borrow();
             (
                 st.i18n.t("ctx.rename").to_string(),
+                st.i18n.t("ctx.info").to_string(),
                 st.i18n.t("ctx.delete").to_string(),
                 st.config.shortcuts.rename.clone(),
                 st.config.shortcuts.delete.clone(),
@@ -575,9 +754,11 @@ pub fn populate_tree_level(
         };
 
         let ctx_rename_btn = make_ctx_item(&lbl_rename, &sc_rename, false);
+        let ctx_info_btn = make_ctx_item(&lbl_info, "", false);
         let ctx_delete_btn = make_ctx_item(&lbl_delete, &sc_delete, true);
 
         ctx_box.append(&ctx_rename_btn);
+        ctx_box.append(&ctx_info_btn);
         ctx_box.append(
             &gtk4::Separator::builder()
                 .orientation(gtk4::Orientation::Horizontal)
@@ -611,23 +792,22 @@ pub fn populate_tree_level(
             start_inline_rename(
                 &row_n,
                 &rename_current_title,
+                "text-x-generic-symbolic",
                 move |new_title| {
                     let mut st = state_c.borrow_mut();
                     let mut updated = None;
-                    if let Some(ref vault) = st.vault {
-                        if let Ok(mut n) = vault.load_note(&nid) {
+                    if let Some(ref vault) = st.vault
+                        && let Ok(mut n) = vault.load_note(&nid) {
                             n.title = new_title.clone();
                             n.updated_at = now_unix();
                             let _ = vault.save_note(&n);
                             updated = Some(n);
                         }
-                    }
-                    if let Some(ref u) = updated {
-                        if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str()) {
+                    if let Some(ref u) = updated
+                        && st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str()) {
                             st.active_note = Some(u.clone());
                             te_c.set_text(&u.title);
                         }
-                    }
                     drop(st);
                     if let Some(ref f) = *refresh_c.borrow() {
                         f();
@@ -642,6 +822,16 @@ pub fn populate_tree_level(
                     }
                 },
             );
+        });
+
+        let info_note = note.clone();
+        let info_folders = folders.to_vec();
+        let state_info = Rc::clone(state);
+        let window_info = window.clone();
+        let pop_info = ctx_popover.clone();
+        ctx_info_btn.connect_clicked(move |_| {
+            pop_info.popdown();
+            show_note_info_dialog(&window_info, &info_note, &info_folders, &state_info);
         });
 
         let del_note_id = note.id.clone();
@@ -702,12 +892,17 @@ pub fn populate_tree_level(
         let buf_c = editor_buffer.clone();
         let refresh_c = Rc::clone(refresh_self);
         row.connect_activated(move |_| {
-            title_c.set_text(&open_note.title);
-            crate::buffer_adapter::load_blocks_into_buffer(&buf_c, &open_note.blocks);
+            let mut opened = open_note.clone();
+            opened.last_accessed_at = Some(now_unix());
+            title_c.set_text(&opened.title);
+            crate::buffer_adapter::load_blocks_into_buffer(&buf_c, &opened.blocks);
             {
                 let mut st = state_c.borrow_mut();
+                if let Some(ref vault) = st.vault {
+                    let _ = vault.save_note(&opened);
+                }
                 st.selected_folder_id = None;
-                st.active_note = Some(open_note.clone());
+                st.active_note = Some(opened);
             }
             stack_c.set_visible_child_name("editor");
             cs_c.set_visible_child_name("editor");

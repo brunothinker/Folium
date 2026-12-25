@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use folium_core::{AppConfig, Folder, Note, Vault};
+use folium_core::{AppConfig, Folder, Note, SortOrder, Vault};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -159,13 +159,16 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .tooltip_text(i18n.t("home.new_folder"))
         .css_classes(["flat"])
         .build();
-    let sidebar_trash_btn = gtk4::Button::builder()
-        .icon_name("user-trash-symbolic")
-        .tooltip_text(i18n.t("sidebar.trash"))
+    let sort_popover = gtk4::Popover::new();
+    let sidebar_sort_btn = gtk4::MenuButton::builder()
+        .icon_name("view-sort-descending-symbolic")
+        .tooltip_text(i18n.t("sidebar.sort"))
         .css_classes(["flat"])
+        .popover(&sort_popover)
         .build();
 
     sidebar_actions_row.append(&sidebar_search_entry);
+    sidebar_actions_row.append(&sidebar_sort_btn);
     sidebar_actions_row.append(&sidebar_new_note_btn);
     sidebar_actions_row.append(&sidebar_new_folder_btn);
 
@@ -177,7 +180,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .build();
     sidebar_footer.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
 
-    let settings_btn_content = gtk4::Box::builder()
+    let trash_btn_content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
         .margin_top(4)
@@ -185,19 +188,25 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .margin_start(4)
         .margin_end(4)
         .build();
-    settings_btn_content.append(&gtk4::Image::from_icon_name("emblem-system-symbolic"));
-    settings_btn_content.append(
+    trash_btn_content.append(&gtk4::Image::from_icon_name("user-trash-symbolic"));
+    trash_btn_content.append(
         &gtk4::Label::builder()
-            .label(i18n.t("home.settings"))
+            .label(i18n.t("sidebar.trash"))
             .xalign(0.0)
             .build(),
     );
-    let sidebar_settings_btn = gtk4::Button::builder()
-        .child(&settings_btn_content)
-        .tooltip_text(i18n.t("home.settings"))
+    let sidebar_trash_btn = gtk4::Button::builder()
+        .child(&trash_btn_content)
+        .tooltip_text(i18n.t("sidebar.trash"))
         .css_classes(["flat"])
         .hexpand(true)
         .halign(gtk4::Align::Fill)
+        .build();
+
+    let sidebar_settings_btn = gtk4::Button::builder()
+        .icon_name("emblem-system-symbolic")
+        .tooltip_text(i18n.t("home.settings"))
+        .css_classes(["flat"])
         .build();
 
     let footer_row = gtk4::Box::builder()
@@ -208,8 +217,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .margin_start(8)
         .margin_end(8)
         .build();
-    footer_row.append(&sidebar_settings_btn);
     footer_row.append(&sidebar_trash_btn);
+    footer_row.append(&sidebar_settings_btn);
     sidebar_footer.append(&footer_row);
 
     let sidebar_content_box = gtk4::Box::builder()
@@ -289,7 +298,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let mut st = state.borrow_mut();
                 st.sidebar_note_rows.clear();
                 st.sidebar_folder_rows.clear();
-                st.hovered_item = None;
             }
 
             let (notes, folders, active_id, current_folder, vault_name, expanded, i18n) = {
@@ -301,7 +309,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         v_name = name.to_string();
                     }
                 }
-                let notes = st
+                let mut notes = st
                     .vault
                     .as_ref()
                     .and_then(|v| match v.list_notes() {
@@ -312,6 +320,21 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         }
                     })
                     .unwrap_or_default();
+                match st.config.sort_order {
+                    SortOrder::UpdatedDesc => notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at)),
+                    SortOrder::AccessedDesc => notes.sort_by(|a, b| {
+                        b.last_accessed_at
+                            .unwrap_or(b.updated_at)
+                            .cmp(&a.last_accessed_at.unwrap_or(a.updated_at))
+                    }),
+                    SortOrder::CreatedDesc => notes.sort_by_key(|a| std::cmp::Reverse(a.created_at)),
+                    SortOrder::NameAsc => {
+                        notes.sort_by_key(|a| a.title.to_lowercase())
+                    }
+                    SortOrder::NameDesc => {
+                        notes.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()))
+                    }
+                }
                 let folders: Vec<Folder> = st
                     .vault
                     .as_ref()
@@ -559,6 +582,64 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     };
     *refresh_lists.borrow_mut() = Some(Rc::clone(&refresh_lists_impl));
 
+    // Sort popover options.
+    {
+        let sort_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .margin_top(10)
+            .margin_bottom(10)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        sort_box.append(
+            &gtk4::Label::builder()
+                .label(i18n.t("sort.heading"))
+                .xalign(0.0)
+                .css_classes(["heading"])
+                .margin_bottom(4)
+                .build(),
+        );
+
+        let current_sort = state.borrow().config.sort_order;
+        let mut group_head: Option<gtk4::CheckButton> = None;
+        for (order, key) in [
+            (SortOrder::UpdatedDesc, "sort.updated_desc"),
+            (SortOrder::AccessedDesc, "sort.accessed_desc"),
+            (SortOrder::CreatedDesc, "sort.created_desc"),
+            (SortOrder::NameAsc, "sort.name_asc"),
+            (SortOrder::NameDesc, "sort.name_desc"),
+        ] {
+            let chk = gtk4::CheckButton::with_label(i18n.t(key));
+            if let Some(ref head) = group_head {
+                chk.set_group(Some(head));
+            } else {
+                group_head = Some(chk.clone());
+            }
+            if order == current_sort {
+                chk.set_active(true);
+            }
+            let st_s = Rc::clone(&state);
+            let rf_s = Rc::clone(&refresh_lists_impl);
+            let pop_s = sort_popover.clone();
+            chk.connect_toggled(move |b| {
+                if !b.is_active() {
+                    return;
+                }
+                {
+                    let mut st = st_s.borrow_mut();
+                    let cfg_path = st.config_path.clone();
+                    let _ = st.config.set_sort_order(order, &cfg_path);
+                }
+                rf_s();
+                let p = pop_s.clone();
+                gtk4::glib::idle_add_local_once(move || p.popdown());
+            });
+            sort_box.append(&chk);
+        }
+        sort_popover.set_child(Some(&sort_box));
+    }
+
     let open_vault_and_go_home: Rc<dyn Fn(PathBuf)> = {
         let state = Rc::clone(&state);
         let stack = stack.clone();
@@ -567,12 +648,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         Rc::new(move |path: PathBuf| {
             let mut st = state.borrow_mut();
             let config_path = st.config_path.clone();
-            if st.config.set_vault(path.clone(), &config_path).is_ok() {
-                if let Ok(vault) = Vault::open(&path) {
+            if st.config.set_vault(path.clone(), &config_path).is_ok()
+                && let Ok(vault) = Vault::open(&path) {
                     st.vault = Some(vault);
                     st.current_folder = None;
                 }
-            }
             drop(st);
             refresh();
             stack.set_visible_child_name("editor");
@@ -589,11 +669,10 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 .build();
             let open_vault = Rc::clone(&open_vault);
             dialog.select_folder(Some(&window), None::<&gtk4::gio::Cancellable>, move |res| {
-                if let Ok(file) = res {
-                    if let Some(path) = file.path() {
+                if let Ok(file) = res
+                    && let Some(path) = file.path() {
                         open_vault(path);
                     }
-                }
             });
         })
     };
@@ -715,25 +794,24 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     start_inline_rename(
                         &row_n,
                         &default_name,
+                        "text-x-generic-symbolic",
                         move |new_title| {
                             let mut st = state_r.borrow_mut();
                             let mut updated = None;
-                            if let Some(ref vault) = st.vault {
-                                if let Ok(mut n) = vault.load_note(&nid) {
+                            if let Some(ref vault) = st.vault
+                                && let Ok(mut n) = vault.load_note(&nid) {
                                     n.title = new_title.clone();
                                     n.updated_at = now_unix();
                                     let _ = vault.save_note(&n);
                                     updated = Some(n);
                                 }
-                            }
-                            if let Some(ref u) = updated {
-                                if st.active_note.as_ref().map(|a| a.id.as_str())
+                            if let Some(ref u) = updated
+                                && st.active_note.as_ref().map(|a| a.id.as_str())
                                     == Some(u.id.as_str())
                                 {
                                     st.active_note = Some(u.clone());
                                     te_r.set_text(&u.title);
                                 }
-                            }
                             drop(st);
                             refresh_r();
                         },
@@ -765,6 +843,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         start_inline_rename(
                             &row_f,
                             &default_name,
+                            "folder-symbolic",
                             move |new_name| {
                                 if let Some(ref vault) = state_r.borrow().vault {
                                     let _ = vault.rename_folder(&fid, &new_name);
@@ -956,6 +1035,16 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     }
                     Some((true, nid)) => {
                         let mut st = state_k.borrow_mut();
+                        if st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str()) {
+                            let blocks = buffer_adapter::save_buffer_to_blocks(&buffer_k);
+                            let note_to_save = st.active_note.as_mut().map(|active| {
+                                active.blocks = blocks;
+                                active.clone()
+                            });
+                            if let (Some(vault), Some(note)) = (st.vault.as_ref(), note_to_save.as_ref()) {
+                                let _ = vault.save_note(note);
+                            }
+                        }
                         if let Some(ref vault) = st.vault {
                             let _ = vault.trash_note(&nid, now_unix());
                         }
@@ -976,19 +1065,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         return gtk4::glib::Propagation::Stop;
                     }
                     None => {
-                        let active_id = state_k.borrow().active_note.as_ref().map(|n| n.id.clone());
-                        if let Some(nid) = active_id {
-                            let mut st = state_k.borrow_mut();
-                            if let Some(ref vault) = st.vault {
-                                let _ = vault.trash_note(&nid, now_unix());
-                            }
-                            st.active_note = None;
-                            drop(st);
-                            title_entry_k.set_text("");
-                            buffer_k.set_text("");
-                            refresh_k();
-                            return gtk4::glib::Propagation::Stop;
-                        }
+                        // Do not delete the active note when not hovering a sidebar item.
                     }
                 }
             }
@@ -1010,25 +1087,24 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         start_inline_rename(
                             &row_n,
                             &current_title,
+                            "text-x-generic-symbolic",
                             move |new_title| {
                                 let mut st = state_r.borrow_mut();
                                 let mut updated = None;
-                                if let Some(ref vault) = st.vault {
-                                    if let Ok(mut n) = vault.load_note(&nid) {
+                                if let Some(ref vault) = st.vault
+                                    && let Ok(mut n) = vault.load_note(&nid) {
                                         n.title = new_title.clone();
                                         n.updated_at = now_unix();
                                         let _ = vault.save_note(&n);
                                         updated = Some(n);
                                     }
-                                }
-                                if let Some(ref u) = updated {
-                                    if st.active_note.as_ref().map(|a| a.id.as_str())
+                                if let Some(ref u) = updated
+                                    && st.active_note.as_ref().map(|a| a.id.as_str())
                                         == Some(u.id.as_str())
                                     {
                                         st.active_note = Some(u.clone());
                                         te_r.set_text(&u.title);
                                     }
-                                }
                                 drop(st);
                                 refresh_r();
                             },
@@ -1047,7 +1123,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     let st = state_k.borrow();
                     let fid_opt = match hovered {
                         Some((false, fid)) => Some(fid),
-                        _ => st.selected_folder_id.clone(),
+                        _ => None,
                     };
                     fid_opt.and_then(|fid| {
                         let row = st.sidebar_folder_rows.get(&fid)?.clone();
@@ -1061,6 +1137,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     start_inline_rename(
                         &row_f,
                         &current_name,
+                        "folder-symbolic",
                         move |new_name| {
                             if let Some(ref vault) = state_r.borrow().vault {
                                 let _ = vault.rename_folder(&fid, &new_name);
@@ -1077,14 +1154,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     return gtk4::glib::Propagation::Stop;
                 }
 
-                let note_target = {
-                    let st = state_k.borrow();
-                    st.active_note.as_ref().and_then(|note| {
-                        st.sidebar_note_rows
-                            .get(&note.id)
-                            .map(|row| (note.id.clone(), note.title.clone(), row.clone()))
-                    })
-                };
+                let note_target: Option<(String, String, adw::ActionRow)> = None;
                 if let Some((nid, current_title, row_n)) = note_target {
                     let state_r = Rc::clone(&state_k);
                     let refresh_r = Rc::clone(&refresh_k);
@@ -1092,25 +1162,24 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     start_inline_rename(
                         &row_n,
                         &current_title,
+                        "text-x-generic-symbolic",
                         move |new_title| {
                             let mut st = state_r.borrow_mut();
                             let mut updated = None;
-                            if let Some(ref vault) = st.vault {
-                                if let Ok(mut n) = vault.load_note(&nid) {
+                            if let Some(ref vault) = st.vault
+                                && let Ok(mut n) = vault.load_note(&nid) {
                                     n.title = new_title.clone();
                                     n.updated_at = now_unix();
                                     let _ = vault.save_note(&n);
                                     updated = Some(n);
                                 }
-                            }
-                            if let Some(ref u) = updated {
-                                if st.active_note.as_ref().map(|a| a.id.as_str())
+                            if let Some(ref u) = updated
+                                && st.active_note.as_ref().map(|a| a.id.as_str())
                                     == Some(u.id.as_str())
                                 {
                                     st.active_note = Some(u.clone());
                                     te_r.set_text(&u.title);
                                 }
-                            }
                             drop(st);
                             refresh_r();
                         },

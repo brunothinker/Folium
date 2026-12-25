@@ -171,11 +171,10 @@ impl Vault {
 
         // Trash notes belonging to removed folders, preserving `folder_id`.
         for note in self.list_notes()? {
-            if let Some(ref fid) = note.folder_id {
-                if to_remove.contains(fid) {
+            if let Some(ref fid) = note.folder_id
+                && to_remove.contains(fid) {
                     let _ = self.trash_note(&note.id, now_unix);
                 }
-            }
         }
 
         // Remove deleted folders from `folders.json`.
@@ -286,8 +285,8 @@ impl Vault {
 
         // Restore notes belonging to restored folders, preserving `folder_id`.
         for mut note in self.list_trashed_notes()? {
-            if let Some(ref fid) = note.folder_id {
-                if to_restore.contains(fid) {
+            if let Some(ref fid) = note.folder_id
+                && to_restore.contains(fid) {
                     let trash_path = self.trash_note_path(&note.id);
                     note.deleted_at = None;
                     note.updated_at = now_unix;
@@ -296,7 +295,6 @@ impl Vault {
                         let _ = fs::remove_file(&trash_path);
                     }
                 }
-            }
         }
 
         let remaining: Vec<Folder> = trashed_folders
@@ -323,11 +321,10 @@ impl Vault {
         }
 
         for note in self.list_trashed_notes()? {
-            if let Some(ref fid) = note.folder_id {
-                if to_remove.contains(fid) {
+            if let Some(ref fid) = note.folder_id
+                && to_remove.contains(fid) {
                     let _ = self.delete_trashed_note(&note.id);
                 }
-            }
         }
 
         let remaining: Vec<Folder> = trashed_folders
@@ -367,7 +364,7 @@ impl Vault {
             }
         }
 
-        notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         Ok(notes)
     }
 }

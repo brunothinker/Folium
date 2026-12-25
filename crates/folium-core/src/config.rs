@@ -15,6 +15,18 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Ordering criteria for notes in the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    #[default]
+    UpdatedDesc,
+    AccessedDesc,
+    CreatedDesc,
+    NameAsc,
+    NameDesc,
+}
+
 fn default_language() -> String {
     "en".to_string()
 }
@@ -112,6 +124,10 @@ pub struct AppConfig {
     /// Delay in milliseconds before auto-saving while typing (default: 1000ms = 1s).
     #[serde(default = "default_auto_save_delay_ms")]
     pub auto_save_delay_ms: u64,
+
+    /// Preferred sort order for notes in the sidebar.
+    #[serde(default)]
+    pub sort_order: SortOrder,
 }
 
 impl Default for AppConfig {
@@ -123,6 +139,7 @@ impl Default for AppConfig {
             shortcuts: ShortcutsConfig::default(),
             auto_save: AutoSaveMode::default(),
             auto_save_delay_ms: default_auto_save_delay_ms(),
+            sort_order: SortOrder::default(),
         }
     }
 }
@@ -200,6 +217,16 @@ impl AppConfig {
         config_path: &Path,
     ) -> Result<(), FoliumError> {
         self.auto_save_delay_ms = delay_ms.clamp(200, 30_000);
+        self.save_to(config_path)
+    }
+
+    /// Updates note sort order and persists the config.
+    pub fn set_sort_order(
+        &mut self,
+        sort_order: SortOrder,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
+        self.sort_order = sort_order;
         self.save_to(config_path)
     }
 }

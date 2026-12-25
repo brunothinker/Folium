@@ -31,6 +31,9 @@ pub struct Note {
     pub updated_at: i64,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_accessed_at: Option<i64>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
 
     #[serde(default)]
@@ -51,6 +54,7 @@ impl Note {
             tags: Vec::new(),
             created_at: now_unix,
             updated_at: now_unix,
+            last_accessed_at: Some(now_unix),
             deleted_at: None,
             blocks: Vec::new(),
         }
