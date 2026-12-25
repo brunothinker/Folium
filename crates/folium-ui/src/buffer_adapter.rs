@@ -1314,4 +1314,99 @@ mod tests {
         assert_eq!(any_list_prefix_char_len("a. B. ☑ Done"), 8);
         assert_eq!(any_list_prefix_char_len("Plain text"), 0);
     }
+
+    #[test]
+    fn divider_insert_and_delete() {
+        if gtk4::init().is_err() {
+            return;
+        }
+        let table = TextTagTable::new();
+        init_tag_table(&table);
+        let buf = TextBuffer::new(Some(&table));
+
+        insert_divider(&buf);
+        assert!(is_divider_line(&buf, 0));
+
+        assert!(delete_divider_line(&buf, 0));
+        assert!(!is_divider_line(&buf, 0));
+    }
+
+    #[test]
+    fn heading_tags_set_and_clear() {
+        if gtk4::init().is_err() {
+            return;
+        }
+        let table = TextTagTable::new();
+        init_tag_table(&table);
+        let buf = TextBuffer::new(Some(&table));
+        buf.set_text("Sample heading");
+
+        set_heading_tag(&buf, Some("block:h1"));
+        assert_eq!(current_heading_tag(&buf), Some("block:h1"));
+
+        set_heading_tag(&buf, Some("block:h2"));
+        assert_eq!(current_heading_tag(&buf), Some("block:h2"));
+
+        set_heading_tag(&buf, None);
+        assert_eq!(current_heading_tag(&buf), None);
+    }
+
+    #[test]
+    fn autolink_detects_urls_and_ignores_trailing_punctuation() {
+        if gtk4::init().is_err() {
+            return;
+        }
+        let table = TextTagTable::new();
+        init_tag_table(&table);
+        let buf = TextBuffer::new(Some(&table));
+        buf.set_text("See https://example.com, and http://rust-lang.org.");
+
+        autolink_buffer(&buf);
+
+        let iter_https = buf.iter_at_offset(5);
+        assert_eq!(
+            link_at_iter(&iter_https).as_deref(),
+            Some("https://example.com")
+        );
+
+        let iter_http = buf.iter_at_offset(30);
+        assert_eq!(
+            link_at_iter(&iter_http).as_deref(),
+            Some("http://rust-lang.org")
+        );
+    }
+
+    #[test]
+    fn blocks_roundtrip_headings_quote_code_divider() {
+        if gtk4::init().is_err() {
+            return;
+        }
+        let table = TextTagTable::new();
+        init_tag_table(&table);
+        let buf = TextBuffer::new(Some(&table));
+
+        let original = vec![
+            Block::Heading {
+                level: 1,
+                align: TextAlign::Left,
+                spans: vec![Span { text: "Title".to_string(), ..Default::default() }],
+            },
+            Block::Quote {
+                spans: vec![Span { text: "A quote".to_string(), ..Default::default() }],
+            },
+            Block::Code {
+                language: None,
+                code: "let x = 1;".to_string(),
+            },
+            Block::Divider,
+        ];
+
+        load_blocks_into_buffer(&buf, &original);
+        let saved = save_buffer_to_blocks(&buf);
+        assert_eq!(saved.len(), 4);
+        assert!(matches!(saved[0], Block::Heading { level: 1, .. }));
+        assert!(matches!(saved[1], Block::Quote { .. }));
+        assert!(matches!(saved[2], Block::Code { .. }));
+        assert!(matches!(saved[3], Block::Divider));
+    }
 }

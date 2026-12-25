@@ -1259,7 +1259,7 @@ pub fn build_editor_view(
     let find_matches: Rc<RefCell<Vec<(i32, i32)>>> = Rc::new(RefCell::new(Vec::new()));
     let find_index: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
 
-    let highlight_match: Rc<dyn Fn(usize)> = {
+    let highlight_match: Rc<dyn Fn(usize, bool)> = {
         let buf = buffer.clone();
         let tv = text_view.clone();
         let matches = Rc::clone(&find_matches);
@@ -1267,7 +1267,7 @@ pub fn build_editor_view(
         let cnt_lbl = find_count_label.clone();
         let cur_tag = search_current_tag.clone();
         let flag = Rc::clone(&is_restoring_history);
-        Rc::new(move |idx: usize| {
+        Rc::new(move |idx: usize, select_text: bool| {
             *flag.borrow_mut() = true;
             buf.remove_tag(&cur_tag, &buf.start_iter(), &buf.end_iter());
             let list = matches.borrow();
@@ -1282,7 +1282,9 @@ pub fn build_editor_view(
             let s = buf.iter_at_offset(s_off);
             let e = buf.iter_at_offset(e_off);
             buf.apply_tag(&cur_tag, &s, &e);
-            buf.select_range(&s, &e);
+            if select_text {
+                buf.select_range(&s, &e);
+            }
             *flag.borrow_mut() = false;
             let mut mark_iter = s;
             tv.scroll_to_iter(&mut mark_iter, 0.15, false, 0.0, 0.0);
@@ -1335,10 +1337,10 @@ pub fn build_editor_view(
                 cnt_lbl.set_label("0/0");
             } else if jump_to_first {
                 *idx_rc.borrow_mut() = 0;
-                hl(0);
+                hl(0, true);
             } else {
                 let cur_i = (*idx_rc.borrow()).min(count - 1);
-                hl(cur_i);
+                hl(cur_i, false);
             }
         })
     };
@@ -1355,7 +1357,7 @@ pub fn build_editor_view(
             let len = matches.borrow().len();
             if len > 0 {
                 let next = (*idx_rc.borrow() + 1) % len;
-                hl(next);
+                hl(next, true);
             }
         });
     }
@@ -1367,7 +1369,7 @@ pub fn build_editor_view(
             let len = matches.borrow().len();
             if len > 0 {
                 let prev = (*idx_rc.borrow() + len - 1) % len;
-                hl(prev);
+                hl(prev, true);
             }
         });
     }
@@ -1394,7 +1396,7 @@ pub fn build_editor_view(
                     } else {
                         (*idx_rc.borrow() + 1) % len
                     };
-                    hl(target);
+                    hl(target, true);
                 }
                 return gtk4::glib::Propagation::Stop;
             }
@@ -1735,8 +1737,9 @@ pub fn build_editor_view(
         let delay = Rc::clone(&auto_save_delay_ms);
         let src = Rc::clone(&auto_save_source);
         let sb = save_btn.clone();
+        let flag_as = Rc::clone(&is_restoring_history);
         buffer.connect_changed(move |_| {
-            if *asm.borrow() != AutoSaveMode::OnType {
+            if *flag_as.borrow() || *asm.borrow() != AutoSaveMode::OnType {
                 return;
             }
             if let Some(id) = src.borrow_mut().take() {
