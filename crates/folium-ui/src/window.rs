@@ -279,7 +279,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         });
     }
     let trash_preview_note_id: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-    let trash_expanded_folders: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+    let trash_expanded_folders: Rc<RefCell<HashSet<String>>> =
+        Rc::new(RefCell::new(HashSet::new()));
 
     {
         let nid_ref = Rc::clone(&trash_preview_note_id);
@@ -303,7 +304,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let win_c = window.clone();
         let i18n_c = Rc::clone(&i18n);
         trash_view.preview_delete_btn.connect_clicked(move |_| {
-            let Some(nid) = nid_ref.borrow().clone() else { return; };
+            let Some(nid) = nid_ref.borrow().clone() else {
+                return;
+            };
             let dlg = adw::MessageDialog::builder()
                 .transient_for(&win_c)
                 .modal(true)
@@ -421,16 +424,18 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     })
                     .unwrap_or_default();
                 match st.config.sort_order {
-                    SortOrder::UpdatedDesc => notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at)),
+                    SortOrder::UpdatedDesc => {
+                        notes.sort_by_key(|a| std::cmp::Reverse(a.updated_at))
+                    }
                     SortOrder::AccessedDesc => notes.sort_by(|a, b| {
                         b.last_accessed_at
                             .unwrap_or(b.updated_at)
                             .cmp(&a.last_accessed_at.unwrap_or(a.updated_at))
                     }),
-                    SortOrder::CreatedDesc => notes.sort_by_key(|a| std::cmp::Reverse(a.created_at)),
-                    SortOrder::NameAsc => {
-                        notes.sort_by_key(|a| a.title.to_lowercase())
+                    SortOrder::CreatedDesc => {
+                        notes.sort_by_key(|a| std::cmp::Reverse(a.created_at))
                     }
+                    SortOrder::NameAsc => notes.sort_by_key(|a| a.title.to_lowercase()),
                     SortOrder::NameDesc => {
                         notes.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()))
                     }
@@ -460,7 +465,15 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let active = st.active_note.as_ref().map(|n| n.id.clone());
                 let cur_folder = st.current_folder.clone();
                 let expanded = st.expanded_folders.clone();
-                (notes, folders, active, cur_folder, v_name, expanded, Rc::clone(&st.i18n))
+                (
+                    notes,
+                    folders,
+                    active,
+                    cur_folder,
+                    v_name,
+                    expanded,
+                    Rc::clone(&st.i18n),
+                )
             };
 
             if current_folder.is_none() {
@@ -729,7 +742,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     }
 
                     for folder in children {
-                        if !subtree_matches(&folder.id, trashed_folders, trashed_notes, trash_query) {
+                        if !subtree_matches(&folder.id, trashed_folders, trashed_notes, trash_query)
+                        {
                             continue;
                         }
 
@@ -1082,10 +1096,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             let mut st = state.borrow_mut();
             let config_path = st.config_path.clone();
             if st.config.set_vault(path.clone(), &config_path).is_ok()
-                && let Ok(vault) = Vault::open(&path) {
-                    st.vault = Some(vault);
-                    st.current_folder = None;
-                }
+                && let Ok(vault) = Vault::open(&path)
+            {
+                st.vault = Some(vault);
+                st.current_folder = None;
+            }
             drop(st);
             refresh();
             stack.set_visible_child_name("editor");
@@ -1103,18 +1118,16 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             let open_vault = Rc::clone(&open_vault);
             dialog.select_folder(Some(&window), None::<&gtk4::gio::Cancellable>, move |res| {
                 if let Ok(file) = res
-                    && let Some(path) = file.path() {
-                        open_vault(path);
-                    }
+                    && let Some(path) = file.path()
+                {
+                    open_vault(path);
+                }
             });
         })
     };
 
     {
-        let drop = gtk4::DropTarget::new(
-            gtk4::glib::Type::STRING,
-            gtk4::gdk::DragAction::MOVE,
-        );
+        let drop = gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
         let state_z = Rc::clone(&state);
         let refresh_z = Rc::clone(&refresh_lists_impl);
         drop.connect_drop(move |_, value, _, _| {
@@ -1232,19 +1245,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                             let mut st = state_r.borrow_mut();
                             let mut updated = None;
                             if let Some(ref vault) = st.vault
-                                && let Ok(mut n) = vault.load_note(&nid) {
-                                    n.title = new_title.clone();
-                                    n.updated_at = now_unix();
-                                    let _ = vault.save_note(&n);
-                                    updated = Some(n);
-                                }
+                                && let Ok(mut n) = vault.load_note(&nid)
+                            {
+                                n.title = new_title.clone();
+                                n.updated_at = now_unix();
+                                let _ = vault.save_note(&n);
+                                updated = Some(n);
+                            }
                             if let Some(ref u) = updated
                                 && st.active_note.as_ref().map(|a| a.id.as_str())
                                     == Some(u.id.as_str())
-                                {
-                                    st.active_note = Some(u.clone());
-                                    te_r.set_text(&u.title);
-                                }
+                            {
+                                st.active_note = Some(u.clone());
+                                te_r.set_text(&u.title);
+                            }
                             drop(st);
                             refresh_r();
                         },
@@ -1447,7 +1461,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     let _ = vault.save_note(note);
                 }
             }
-            if !gtk4::prelude::GtkWindowExt::focus(&window_s).is_some_and(|w| w.is::<gtk4::Entry>()) {
+            if !gtk4::prelude::GtkWindowExt::focus(&window_s).is_some_and(|w| w.is::<gtk4::Entry>())
+            {
                 refresh();
             }
         });
@@ -1465,6 +1480,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let title_entry_k = editor.title_entry.clone();
         let buffer_k = editor.buffer.clone();
         let save_btn_k = editor.save_btn.clone();
+        let active_fmt_k = Rc::clone(&editor.active_format);
+        let fmt_ov_k = Rc::clone(&editor.format_override);
+        let sync_fmt_k = Rc::clone(&editor.sync_format_ui);
 
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let in_text_input = gtk4::prelude::GtkWindowExt::focus(&window_k)
@@ -1472,7 +1490,10 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 .unwrap_or(false);
 
             if key == gtk4::gdk::Key::Escape {
-                if matches!(stack_k.visible_child_name().as_deref(), Some("settings") | Some("trash")) {
+                if matches!(
+                    stack_k.visible_child_name().as_deref(),
+                    Some("settings") | Some("trash")
+                ) {
                     refresh_k();
                     stack_k.set_visible_child_name("editor");
                     return gtk4::glib::Propagation::Stop;
@@ -1495,15 +1516,31 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 return gtk4::glib::Propagation::Stop;
             }
             if key_matches_shortcut(key, mods, "Ctrl+B") {
-                buffer_adapter::toggle_inline_tag(&buffer_k, "bold");
+                let mut fmt = active_fmt_k.borrow_mut();
+                let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "bold", fmt.bold);
+                fmt.bold = next;
+                drop(fmt);
+                *fmt_ov_k.borrow_mut() = true;
+                sync_fmt_k();
                 return gtk4::glib::Propagation::Stop;
             }
             if key_matches_shortcut(key, mods, "Ctrl+I") {
-                buffer_adapter::toggle_inline_tag(&buffer_k, "italic");
+                let mut fmt = active_fmt_k.borrow_mut();
+                let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "italic", fmt.italic);
+                fmt.italic = next;
+                drop(fmt);
+                *fmt_ov_k.borrow_mut() = true;
+                sync_fmt_k();
                 return gtk4::glib::Propagation::Stop;
             }
             if key_matches_shortcut(key, mods, "Ctrl+U") {
-                buffer_adapter::toggle_inline_tag(&buffer_k, "underline");
+                let mut fmt = active_fmt_k.borrow_mut();
+                let next =
+                    buffer_adapter::toggle_inline_tag_state(&buffer_k, "underline", fmt.underline);
+                fmt.underline = next;
+                drop(fmt);
+                *fmt_ov_k.borrow_mut() = true;
+                sync_fmt_k();
                 return gtk4::glib::Propagation::Stop;
             }
 
@@ -1554,18 +1591,17 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                                 active.blocks = blocks;
                                 active.clone()
                             });
-                            if let (Some(vault), Some(note)) = (st.vault.as_ref(), note_to_save.as_ref()) {
+                            if let (Some(vault), Some(note)) =
+                                (st.vault.as_ref(), note_to_save.as_ref())
+                            {
                                 let _ = vault.save_note(note);
                             }
                         }
                         if let Some(ref vault) = st.vault {
                             let _ = vault.trash_note(&nid, now_unix());
                         }
-                        let cleared_active = st
-                            .active_note
-                            .as_ref()
-                            .map(|n| n.id.as_str())
-                            == Some(nid.as_str());
+                        let cleared_active =
+                            st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str());
                         if cleared_active {
                             st.active_note = None;
                         }
@@ -1605,19 +1641,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                                 let mut st = state_r.borrow_mut();
                                 let mut updated = None;
                                 if let Some(ref vault) = st.vault
-                                    && let Ok(mut n) = vault.load_note(&nid) {
-                                        n.title = new_title.clone();
-                                        n.updated_at = now_unix();
-                                        let _ = vault.save_note(&n);
-                                        updated = Some(n);
-                                    }
+                                    && let Ok(mut n) = vault.load_note(&nid)
+                                {
+                                    n.title = new_title.clone();
+                                    n.updated_at = now_unix();
+                                    let _ = vault.save_note(&n);
+                                    updated = Some(n);
+                                }
                                 if let Some(ref u) = updated
                                     && st.active_note.as_ref().map(|a| a.id.as_str())
                                         == Some(u.id.as_str())
-                                    {
-                                        st.active_note = Some(u.clone());
-                                        te_r.set_text(&u.title);
-                                    }
+                                {
+                                    st.active_note = Some(u.clone());
+                                    te_r.set_text(&u.title);
+                                }
                                 drop(st);
                                 refresh_r();
                             },
@@ -1666,7 +1703,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     );
                     return gtk4::glib::Propagation::Stop;
                 }
-
             }
 
             gtk4::glib::Propagation::Proceed

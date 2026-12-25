@@ -168,7 +168,10 @@ fn show_note_info_dialog(
 
     add_row(&lbl_name, note.title.clone());
     add_row(&lbl_location, location);
-    add_row(&lbl_size, format!("{size_str} • {words} {lbl_words} • {chars} {lbl_chars}"));
+    add_row(
+        &lbl_size,
+        format!("{size_str} • {words} {lbl_words} • {chars} {lbl_chars}"),
+    );
     add_row(&lbl_created, format_timestamp_full(note.created_at));
     add_row(&lbl_modified, format_timestamp_full(note.updated_at));
     add_row(&lbl_accessed, format_timestamp_full(accessed_ts));
@@ -366,9 +369,10 @@ pub fn handle_note_drop(vault: &Vault, payload: &str, target_folder_id: Option<S
     if let Some(folder_id) = payload.strip_prefix("folder:") {
         if let Ok(mut folders) = vault.load_folders() {
             if let Some(ref target) = target_folder_id
-                && is_descendant_folder(&folders, folder_id, target) {
-                    return false;
-                }
+                && is_descendant_folder(&folders, folder_id, target)
+            {
+                return false;
+            }
             if let Some(f) = folders.iter_mut().find(|f| f.id == folder_id) {
                 if f.parent_id != target_folder_id {
                     f.parent_id = target_folder_id;
@@ -483,10 +487,8 @@ pub fn populate_tree_level(
             }
         });
 
-        let drop_target = gtk4::DropTarget::new(
-            gtk4::glib::Type::STRING,
-            gtk4::gdk::DragAction::MOVE,
-        );
+        let drop_target =
+            gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
         let fid_drop = folder.id.clone();
         let state_d = Rc::clone(state);
         let refresh_d = Rc::clone(refresh_self);
@@ -495,7 +497,10 @@ pub fn populate_tree_level(
                 if let Some(ref vault) = state_d.borrow().vault {
                     handle_note_drop(vault, &note_id, Some(fid_drop.clone()));
                 }
-                state_d.borrow_mut().expanded_folders.insert(fid_drop.clone());
+                state_d
+                    .borrow_mut()
+                    .expanded_folders
+                    .insert(fid_drop.clone());
                 if let Some(ref f) = *refresh_d.borrow() {
                     f();
                 }
@@ -510,7 +515,9 @@ pub fn populate_tree_level(
             .build();
         let f_drag_payload = format!("folder:{}", folder.id);
         f_drag_src.connect_prepare(move |_, _, _| {
-            Some(gtk4::gdk::ContentProvider::for_value(&f_drag_payload.to_value()))
+            Some(gtk4::gdk::ContentProvider::for_value(
+                &f_drag_payload.to_value(),
+            ))
         });
         set_drag_icon_label(&f_drag_src, "folder-symbolic", folder.name.clone());
         row.add_controller(f_drag_src);
@@ -809,17 +816,19 @@ pub fn populate_tree_level(
                     let mut st = state_c.borrow_mut();
                     let mut updated = None;
                     if let Some(ref vault) = st.vault
-                        && let Ok(mut n) = vault.load_note(&nid) {
-                            n.title = new_title.clone();
-                            n.updated_at = now_unix();
-                            let _ = vault.save_note(&n);
-                            updated = Some(n);
-                        }
+                        && let Ok(mut n) = vault.load_note(&nid)
+                    {
+                        n.title = new_title.clone();
+                        n.updated_at = now_unix();
+                        let _ = vault.save_note(&n);
+                        updated = Some(n);
+                    }
                     if let Some(ref u) = updated
-                        && st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str()) {
-                            st.active_note = Some(u.clone());
-                            te_c.set_text(&u.title);
-                        }
+                        && st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str())
+                    {
+                        st.active_note = Some(u.clone());
+                        te_c.set_text(&u.title);
+                    }
                     drop(st);
                     if let Some(ref f) = *refresh_c.borrow() {
                         f();
@@ -876,10 +885,8 @@ pub fn populate_tree_level(
         row.add_controller(drag_source);
 
         let target_parent = note.folder_id.clone();
-        let drop_on_note = gtk4::DropTarget::new(
-            gtk4::glib::Type::STRING,
-            gtk4::gdk::DragAction::MOVE,
-        );
+        let drop_on_note =
+            gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
         let state_n = Rc::clone(state);
         let refresh_n = Rc::clone(refresh_self);
         drop_on_note.connect_drop(move |_, value, _, _| {

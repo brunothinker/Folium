@@ -172,9 +172,10 @@ impl Vault {
         // Trash notes belonging to removed folders, preserving `folder_id`.
         for note in self.list_notes()? {
             if let Some(ref fid) = note.folder_id
-                && to_remove.contains(fid) {
-                    let _ = self.trash_note(&note.id, now_unix);
-                }
+                && to_remove.contains(fid)
+            {
+                let _ = self.trash_note(&note.id, now_unix);
+            }
         }
 
         // Remove deleted folders from `folders.json`.
@@ -291,15 +292,16 @@ impl Vault {
         // Restore notes belonging to restored folders, preserving `folder_id`.
         for mut note in self.list_trashed_notes()? {
             if let Some(ref fid) = note.folder_id
-                && to_restore.contains(fid) {
-                    let trash_path = self.trash_note_path(&note.id);
-                    note.deleted_at = None;
-                    note.updated_at = now_unix;
-                    self.save_note(&note)?;
-                    if trash_path.exists() {
-                        let _ = fs::remove_file(&trash_path);
-                    }
+                && to_restore.contains(fid)
+            {
+                let trash_path = self.trash_note_path(&note.id);
+                note.deleted_at = None;
+                note.updated_at = now_unix;
+                self.save_note(&note)?;
+                if trash_path.exists() {
+                    let _ = fs::remove_file(&trash_path);
                 }
+            }
         }
 
         let remaining: Vec<Folder> = trashed_folders
@@ -327,9 +329,10 @@ impl Vault {
 
         for note in self.list_trashed_notes()? {
             if let Some(ref fid) = note.folder_id
-                && to_remove.contains(fid) {
-                    let _ = self.delete_trashed_note(&note.id);
-                }
+                && to_remove.contains(fid)
+            {
+                let _ = self.delete_trashed_note(&note.id);
+            }
         }
 
         let remaining: Vec<Folder> = trashed_folders
@@ -364,7 +367,8 @@ impl Vault {
                 .path();
 
             if path.extension().and_then(|ext| ext.to_str()) == Some("json")
-                && path.file_name().and_then(|n| n.to_str()) != Some("folders.json") {
+                && path.file_name().and_then(|n| n.to_str()) != Some("folders.json")
+            {
                 notes.push(read_json::<Note>(&path)?);
             }
         }

@@ -116,33 +116,42 @@ pub fn build_settings_view(
     general_page.add(&autosave_group);
 
     let syncing_cfg = Rc::new(RefCell::new(false));
-    let bind_cfg_autosave = |chk: &gtk4::CheckButton, pop_chk: &gtk4::CheckButton, mode: AutoSaveMode| {
-        let asm = Rc::clone(&editor.auto_save_mode);
-        let st = Rc::clone(state);
-        let m = pop_chk.clone();
-        let sync = Rc::clone(&syncing_cfg);
-        chk.connect_toggled(move |b| {
-            if !b.is_active() || *sync.borrow() {
-                return;
-            }
-            *sync.borrow_mut() = true;
-            *asm.borrow_mut() = mode;
-            if !m.is_active() {
-                m.set_active(true);
-            }
-            {
-                let mut s = st.borrow_mut();
-                let cfg_path = s.config_path.clone();
-                if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
-                    eprintln!("Failed to save auto-save setting: {err}");
+    let bind_cfg_autosave =
+        |chk: &gtk4::CheckButton, pop_chk: &gtk4::CheckButton, mode: AutoSaveMode| {
+            let asm = Rc::clone(&editor.auto_save_mode);
+            let st = Rc::clone(state);
+            let m = pop_chk.clone();
+            let sync = Rc::clone(&syncing_cfg);
+            chk.connect_toggled(move |b| {
+                if !b.is_active() || *sync.borrow() {
+                    return;
                 }
-            }
-            *sync.borrow_mut() = false;
-        });
-    };
+                *sync.borrow_mut() = true;
+                *asm.borrow_mut() = mode;
+                if !m.is_active() {
+                    m.set_active(true);
+                }
+                {
+                    let mut s = st.borrow_mut();
+                    let cfg_path = s.config_path.clone();
+                    if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
+                        eprintln!("Failed to save auto-save setting: {err}");
+                    }
+                }
+                *sync.borrow_mut() = false;
+            });
+        };
     bind_cfg_autosave(&editor.cfg_chk_off, &editor.pop_chk_off, AutoSaveMode::Off);
-    bind_cfg_autosave(&editor.cfg_chk_on_close, &editor.pop_chk_on_close, AutoSaveMode::OnClose);
-    bind_cfg_autosave(&editor.cfg_chk_on_type, &editor.pop_chk_on_type, AutoSaveMode::OnType);
+    bind_cfg_autosave(
+        &editor.cfg_chk_on_close,
+        &editor.pop_chk_on_close,
+        AutoSaveMode::OnClose,
+    );
+    bind_cfg_autosave(
+        &editor.cfg_chk_on_type,
+        &editor.pop_chk_on_type,
+        AutoSaveMode::OnType,
+    );
 
     {
         let d_row = editor.delay_row.clone();
@@ -485,14 +494,20 @@ pub fn build_settings_view(
         (row, btn)
     };
 
-    let (row_rename, btn_rename) =
-        make_shortcut_row(i18n.t("settings.shortcut_rename"), Rc::clone(&sc_rename_val));
-    let (row_delete, btn_delete) =
-        make_shortcut_row(i18n.t("settings.shortcut_delete"), Rc::clone(&sc_delete_val));
+    let (row_rename, btn_rename) = make_shortcut_row(
+        i18n.t("settings.shortcut_rename"),
+        Rc::clone(&sc_rename_val),
+    );
+    let (row_delete, btn_delete) = make_shortcut_row(
+        i18n.t("settings.shortcut_delete"),
+        Rc::clone(&sc_delete_val),
+    );
     let (row_save, btn_save) =
         make_shortcut_row(i18n.t("settings.shortcut_save"), Rc::clone(&sc_save_val));
-    let (row_new_note, btn_new_note) =
-        make_shortcut_row(i18n.t("settings.shortcut_new_note"), Rc::clone(&sc_new_note_val));
+    let (row_new_note, btn_new_note) = make_shortcut_row(
+        i18n.t("settings.shortcut_new_note"),
+        Rc::clone(&sc_new_note_val),
+    );
     let (row_new_folder, btn_new_folder) = make_shortcut_row(
         i18n.t("settings.shortcut_new_folder"),
         Rc::clone(&sc_new_folder_val),

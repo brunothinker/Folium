@@ -12,20 +12,15 @@ impl I18n {
             "pt-BR" | "pt_BR" | "pt" => include_str!("../locales/pt-BR.json"),
             _ => include_str!("../locales/en.json"),
         };
-        let strings: HashMap<String, String> =
-            serde_json::from_str(raw).unwrap_or_default();
+        let strings: HashMap<String, String> = serde_json::from_str(raw).unwrap_or_default();
         Self { strings }
     }
 
     /// Returns the localized string for `key`, or the key itself as fallback.
     pub fn t<'a>(&'a self, key: &'a str) -> &'a str {
-        self.strings
-            .get(key)
-            .map(String::as_str)
-            .unwrap_or(key)
+        self.strings.get(key).map(String::as_str).unwrap_or(key)
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -4,14 +4,165 @@ use gtk4::pango;
 use gtk4::prelude::*;
 use gtk4::{Justification, TextBuffer, TextIter, TextTag, TextTagTable};
 
+thread_local! {
+    static IS_LOADING_BUFFER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CURRENT_ZOOM_FACTOR: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Returns `true` while `load_blocks_into_buffer` is populating the GTK buffer.
+pub fn is_loading_buffer() -> bool {
+    IS_LOADING_BUFFER.with(|c| c.get())
+}
+
+/// Visually scales all `size:<pts>` tags in the buffer's tag table by `factor`
+/// without altering tag names (so saved JSON values remain unchanged).
+pub fn scale_font_tags(buffer: &TextBuffer, factor: f64) {
+    CURRENT_ZOOM_FACTOR.with(|c| c.set(factor));
+    let table = buffer.tag_table();
+    table.foreach(|tag| {
+        let Some(name) = tag.name() else {
+            return;
+        };
+        if let Some(raw) = name.strip_prefix("size:")
+            && let Ok(base_pts) = raw.parse::<f64>()
+        {
+            tag.set_size_points((base_pts * factor).max(1.0));
+        }
+    });
+}
+
+/// Persistent inline formatting state applied to newly typed text (Google Docs style).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveFormat {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub font_size: f64,
+    pub font_family: Option<String>,
+    pub fg_color: Option<String>,
+    pub bg_color: Option<String>,
+}
+
+impl Default for ActiveFormat {
+    fn default() -> Self {
+        Self {
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+            font_size: 12.0,
+            font_family: None,
+            fg_color: None,
+            bg_color: None,
+        }
+    }
+}
+
+impl ActiveFormat {
+    pub fn set_tag(&mut self, tag_name: &str, active: bool) {
+        match tag_name {
+            "bold" => self.bold = active,
+            "italic" => self.italic = active,
+            "underline" => self.underline = active,
+            "strikethrough" => self.strikethrough = active,
+            _ => {}
+        }
+    }
+
+    pub fn from_iter(iter: &TextIter) -> Self {
+        let mut fmt = Self::default();
+        for tag in iter.tags() {
+            let Some(name) = tag.name() else { continue };
+            match name.as_str() {
+                "bold" => fmt.bold = true,
+                "italic" => fmt.italic = true,
+                "underline" => fmt.underline = true,
+                "strikethrough" => fmt.strikethrough = true,
+                n if n.starts_with("font:") => {
+                    fmt.font_family = Some(n["font:".len()..].to_string());
+                }
+                n if n.starts_with("size:") => {
+                    if let Ok(pts) = n["size:".len()..].parse::<f64>() {
+                        fmt.font_size = pts;
+                    }
+                }
+                n if n.starts_with("fg:") => {
+                    fmt.fg_color = Some(n["fg:".len()..].to_string());
+                }
+                n if n.starts_with("bg:") => {
+                    fmt.bg_color = Some(n["bg:".len()..].to_string());
+                }
+                _ => {}
+            }
+        }
+        fmt
+    }
+}
+
+/// Applies the full `ActiveFormat` to `[start, end)` in the buffer.
+pub fn apply_active_format_range(
+    buffer: &TextBuffer,
+    start: &TextIter,
+    end: &TextIter,
+    fmt: &ActiveFormat,
+) {
+    let table = buffer.tag_table();
+    for (name, on) in [
+        ("bold", fmt.bold),
+        ("italic", fmt.italic),
+        ("underline", fmt.underline),
+        ("strikethrough", fmt.strikethrough),
+    ] {
+        if let Some(tag) = table.lookup(name) {
+            if on {
+                buffer.apply_tag(&tag, start, end);
+            } else {
+                buffer.remove_tag(&tag, start, end);
+            }
+        }
+    }
+
+    remove_tags_with_prefix(buffer, start, end, "font:");
+    if let Some(ref family) = fmt.font_family {
+        let tag_name = format!("font:{family}");
+        let tag = if let Some(existing) = table.lookup(&tag_name) {
+            existing
+        } else {
+            let created = gtk4::TextTag::builder()
+                .name(&tag_name)
+                .family(family)
+                .build();
+            table.add(&created);
+            created
+        };
+        buffer.apply_tag(&tag, start, end);
+    }
+
+    apply_font_size_range(buffer, start, end, fmt.font_size);
+
+    remove_tags_with_prefix(buffer, start, end, "fg:");
+    if let Some(ref hex) = fmt.fg_color {
+        let tag = ensure_fg_tag(&table, hex);
+        buffer.apply_tag(&tag, start, end);
+    }
+
+    remove_tags_with_prefix(buffer, start, end, "bg:");
+    if let Some(ref hex) = fmt.bg_color {
+        let tag = ensure_bg_tag(&table, hex);
+        buffer.apply_tag(&tag, start, end);
+    }
+}
+
 /// Initializes static tags in the editor `TextTagTable`.
 /// Dynamic tags (`size:N`, `fg:#RRGGBB`, `bg:#RRGGBB`) are created on demand.
 pub fn init_tag_table(table: &TextTagTable) {
     let ensure = |tag: TextTag| {
         if let Some(name) = tag.name()
-            && table.lookup(&name).is_none() {
-                table.add(&tag);
-            }
+            && table.lookup(&name).is_none()
+        {
+            table.add(&tag);
+        }
     };
 
     ensure(
@@ -132,14 +283,17 @@ pub fn init_tag_table(table: &TextTagTable) {
 }
 
 fn ensure_size_tag(table: &TextTagTable, points: f64) -> TextTag {
-    let clean = format!("{points:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+    let clean = format!("{points:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string();
     let name = format!("size:{clean}");
     if let Some(existing) = table.lookup(&name) {
         return existing;
     }
     let tag = TextTag::builder()
         .name(&name)
-        .size_points(points)
+        .size_points((points * CURRENT_ZOOM_FACTOR.with(|c| c.get())).max(1.0))
         .build();
     table.add(&tag);
     tag
@@ -178,9 +332,6 @@ fn ensure_link_tag(table: &TextTagTable, url: &str) -> TextTag {
     table.add(&tag);
     tag
 }
-
-/// Visual placeholder line used to represent `Block::Divider` in the buffer.
-pub const DIVIDER_TEXT: &str = "─────────────────────────────────────────────────────────────────────────────────────────────────────────";
 
 /// Returns the URL of a `link:<URL>` tag at `iter`, if present.
 pub fn link_at_iter(iter: &TextIter) -> Option<String> {
@@ -254,7 +405,13 @@ pub fn set_heading_tag(buffer: &TextBuffer, tag_name: Option<&str>) {
     }
     let table = buffer.tag_table();
     remove_tags_with_prefix(buffer, &start, &end, "size:");
-    for name in ["block:title", "block:subtitle", "block:h1", "block:h2", "block:h3"] {
+    for name in [
+        "block:title",
+        "block:subtitle",
+        "block:h1",
+        "block:h2",
+        "block:h3",
+    ] {
         if let Some(t) = table.lookup(name) {
             buffer.remove_tag(&t, &start, &end);
         }
@@ -285,7 +442,6 @@ pub fn current_heading_tag(buffer: &TextBuffer) -> Option<&'static str> {
     }
     None
 }
-
 
 /// Returns true if the given line has the `block:divider` tag.
 pub fn is_divider_line(buffer: &TextBuffer, line: i32) -> bool {
@@ -319,7 +475,7 @@ pub fn delete_divider_line(buffer: &TextBuffer, line: i32) -> bool {
     true
 }
 
-/// Inserts a divider block at the current cursor position.
+/// Inserts a divider block at the current cursor position using a `TextChildAnchor`.
 pub fn insert_divider(buffer: &TextBuffer) {
     let table = buffer.tag_table();
     let Some(tag) = table.lookup("block:divider") else {
@@ -331,11 +487,42 @@ pub fn insert_divider(buffer: &TextBuffer) {
         buffer.insert(&mut iter, "\n");
     }
     let start_off = iter.offset();
-    buffer.insert(&mut iter, DIVIDER_TEXT);
+    let _anchor = buffer.create_child_anchor(&mut iter);
     let start = buffer.iter_at_offset(start_off);
     buffer.apply_tag(&tag, &start, &iter);
     buffer.insert(&mut iter, "\n");
     buffer.end_user_action();
+}
+
+/// Attaches a `gtk4::Separator` to every divider anchor in `buffer` that lacks one,
+/// and sizes all divider separators to `inner_width` (between left and right margins).
+pub fn sync_divider_widgets(text_view: &gtk4::TextView, inner_width: i32) {
+    let buffer = text_view.buffer();
+    let width = inner_width.max(1);
+    let mut iter = buffer.start_iter();
+    loop {
+        if let Some(anchor) = iter.child_anchor() {
+            let existing = anchor.widgets();
+            if existing.is_empty() {
+                let sep = gtk4::Separator::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .width_request(width)
+                    .valign(gtk4::Align::Center)
+                    .margin_top(6)
+                    .margin_bottom(6)
+                    .can_focus(false)
+                    .build();
+                text_view.add_child_at_anchor(&sep, &anchor);
+            } else {
+                for w in existing {
+                    w.set_width_request(width);
+                }
+            }
+        }
+        if !iter.forward_char() {
+            break;
+        }
+    }
 }
 
 fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter, prefix: &str) {
@@ -343,28 +530,30 @@ fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter
     let mut to_remove = Vec::new();
     table.foreach(|tag| {
         if let Some(name) = tag.name()
-            && name.starts_with(prefix) {
-                to_remove.push(tag.clone());
-            }
+            && name.starts_with(prefix)
+        {
+            to_remove.push(tag.clone());
+        }
     });
     for tag in to_remove {
         buffer.remove_tag(&tag, start, end);
     }
 }
 
-/// Toggles an inline tag (`bold`, `italic`, `underline`, `strikethrough`) on the current selection.
-pub fn toggle_inline_tag(buffer: &TextBuffer, tag_name: &str) {
+/// Toggles an inline tag on the selection (if any) and returns the new active state.
+pub fn toggle_inline_tag_state(buffer: &TextBuffer, tag_name: &str, current: bool) -> bool {
     let Some((start, end)) = buffer.selection_bounds() else {
-        return;
+        return !current;
     };
     let Some(tag) = buffer.tag_table().lookup(tag_name) else {
-        return;
+        return current;
     };
-
     if start.has_tag(&tag) {
         buffer.remove_tag(&tag, &start, &end);
+        false
     } else {
         buffer.apply_tag(&tag, &start, &end);
+        true
     }
 }
 
@@ -378,10 +567,7 @@ pub fn apply_font_family(buffer: &TextBuffer, family: &str) {
     let tag = if let Some(existing) = table.lookup(&name) {
         existing
     } else {
-        let created = gtk4::TextTag::builder()
-            .name(&name)
-            .family(family)
-            .build();
+        let created = gtk4::TextTag::builder().name(&name).family(family).build();
         table.add(&created);
         created
     };
@@ -419,7 +605,11 @@ pub fn apply_font_size_range(buffer: &TextBuffer, start: &TextIter, end: &TextIt
             line_end.forward_to_line_end();
         }
 
-        let seg_start = if line == start_line { *start } else { line_start };
+        let seg_start = if line == start_line {
+            *start
+        } else {
+            line_start
+        };
         let seg_end = if line == end_line { *end } else { line_end };
         remove_tags_with_prefix(buffer, &seg_start, &seg_end, "size:");
         buffer.apply_tag(&tag, &seg_start, &seg_end);
@@ -559,7 +749,8 @@ fn any_list_prefix_char_len(text: &str) -> usize {
         {
             total_chars += 2;
             rest = after;
-        } else if let Some(after) = strip_numbered_prefix(rest).or_else(|| strip_alpha_prefix(rest)) {
+        } else if let Some(after) = strip_numbered_prefix(rest).or_else(|| strip_alpha_prefix(rest))
+        {
             total_chars += rest.chars().count() - after.chars().count();
             rest = after;
         } else {
@@ -740,9 +931,10 @@ pub fn toggle_checkbox_at_iter(buffer: &TextBuffer, iter: &TextIter) -> bool {
         let mut size_tags = Vec::new();
         for tag in line_start.tags() {
             if let Some(name) = tag.name()
-                && name.starts_with("size:") {
-                    size_tags.push(tag.clone());
-                }
+                && name.starts_with("size:")
+            {
+                size_tags.push(tag.clone());
+            }
         }
         let mut prefix_end = line_start;
         prefix_end.forward_chars(2);
@@ -819,17 +1011,19 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
     } else {
         let mut next_num = 1usize;
         if start_line > 0
-            && let Some(prev_start) = buffer.iter_at_line(start_line - 1) {
-                let mut prev_end = prev_start;
-                if !prev_end.ends_line() {
-                    prev_end.forward_to_line_end();
-                }
-                let prev_text = buffer.text(&prev_start, &prev_end, false);
-                if let Some(dot_pos) = prev_text.find(". ")
-                    && let Ok(n) = prev_text[..dot_pos].parse::<usize>() {
-                        next_num = n + 1;
-                    }
+            && let Some(prev_start) = buffer.iter_at_line(start_line - 1)
+        {
+            let mut prev_end = prev_start;
+            if !prev_end.ends_line() {
+                prev_end.forward_to_line_end();
             }
+            let prev_text = buffer.text(&prev_start, &prev_end, false);
+            if let Some(dot_pos) = prev_text.find(". ")
+                && let Ok(n) = prev_text[..dot_pos].parse::<usize>()
+            {
+                next_num = n + 1;
+            }
+        }
 
         for line in start_line..=end_line {
             let Some(mut line_start) = buffer.iter_at_line(line) else {
@@ -857,6 +1051,7 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
 
 /// Loads `Block` entries into the `TextBuffer`, preserving inline styles and alignment.
 pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
+    IS_LOADING_BUFFER.with(|c| c.set(true));
     buffer.set_text("");
     let table = buffer.tag_table();
 
@@ -886,7 +1081,11 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                     buffer.apply_tag(&tag, &line_start, &iter);
                 }
             }
-            Block::Heading { level, align, spans } => {
+            Block::Heading {
+                level,
+                align,
+                spans,
+            } => {
                 insert_spans(buffer, &mut iter, spans);
                 let line_start = buffer.iter_at_offset(line_start_offset);
                 let h_tag_name = match level {
@@ -937,7 +1136,7 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                 }
             }
             Block::Divider => {
-                buffer.insert(&mut iter, DIVIDER_TEXT);
+                let _anchor = buffer.create_child_anchor(&mut iter);
                 let line_start = buffer.iter_at_offset(line_start_offset);
                 if let Some(tag) = table.lookup("block:divider") {
                     buffer.apply_tag(&tag, &line_start, &iter);
@@ -946,6 +1145,7 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
             Block::Image { .. } => {}
         }
     }
+    IS_LOADING_BUFFER.with(|c| c.set(false));
 }
 
 /// Inserts a list marker using the style of the item's first text span.
@@ -967,30 +1167,31 @@ fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
         let start = buffer.iter_at_offset(start_offset);
 
         if span.bold
-            && let Some(tag) = table.lookup("bold") {
-                buffer.apply_tag(&tag, &start, iter);
-            }
+            && let Some(tag) = table.lookup("bold")
+        {
+            buffer.apply_tag(&tag, &start, iter);
+        }
         if span.italic
-            && let Some(tag) = table.lookup("italic") {
-                buffer.apply_tag(&tag, &start, iter);
-            }
+            && let Some(tag) = table.lookup("italic")
+        {
+            buffer.apply_tag(&tag, &start, iter);
+        }
         if span.underline
-            && let Some(tag) = table.lookup("underline") {
-                buffer.apply_tag(&tag, &start, iter);
-            }
+            && let Some(tag) = table.lookup("underline")
+        {
+            buffer.apply_tag(&tag, &start, iter);
+        }
         if span.strikethrough
-            && let Some(tag) = table.lookup("strikethrough") {
-                buffer.apply_tag(&tag, &start, iter);
-            }
+            && let Some(tag) = table.lookup("strikethrough")
+        {
+            buffer.apply_tag(&tag, &start, iter);
+        }
         if let Some(ref family) = span.font_family {
             let name = format!("font:{family}");
             let tag = if let Some(existing) = table.lookup(&name) {
                 existing
             } else {
-                let created = gtk4::TextTag::builder()
-                    .name(&name)
-                    .family(family)
-                    .build();
+                let created = gtk4::TextTag::builder().name(&name).family(family).build();
                 table.add(&created);
                 created
             };
@@ -1125,7 +1326,9 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
         } else {
             while cur.offset() < line_end.offset() {
                 let mut next = cur;
-                if !next.forward_to_tag_toggle(None::<&TextTag>) || next.offset() > line_end.offset() {
+                if !next.forward_to_tag_toggle(None::<&TextTag>)
+                    || next.offset() > line_end.offset()
+                {
                     next = line_end;
                 }
                 let text = buffer.text(&cur, &next, false).to_string();
@@ -1140,7 +1343,8 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
                             && prev.strikethrough == seg.strikethrough
                             && prev.color == seg.color
                             && prev.highlight == seg.highlight
-                            && prev.font_size == seg.font_size && prev.font_family == seg.font_family
+                            && prev.font_size == seg.font_size
+                            && prev.font_family == seg.font_family
                             && prev.link == seg.link
                         {
                             prev.text.push_str(&seg.text);
@@ -1203,6 +1407,68 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
     blocks
 }
 
+/// Handles Enter inside list items:
+/// - Empty item: strips the prefix and exits the list.
+/// - Non-empty item: inserts a newline with the next sequential prefix.
+///
+/// Returns `true` if the event was handled.
+pub fn handle_list_enter(buffer: &TextBuffer) -> bool {
+    let cursor = buffer.iter_at_offset(buffer.cursor_position());
+    let line = cursor.line();
+    let Some(mut line_start) = buffer.iter_at_line(line) else {
+        return false;
+    };
+    let mut line_end = line_start;
+    if !line_end.ends_line() {
+        line_end.forward_to_line_end();
+    }
+    let line_text = buffer.text(&line_start, &line_end, false).to_string();
+
+    let next_prefix: Option<(usize, String)> = if line_text.starts_with("• ") {
+        Some(("• ".chars().count(), "• ".to_string()))
+    } else if line_text.starts_with("☐ ") || line_text.starts_with("☑ ") {
+        Some((2, "☐ ".to_string()))
+    } else if let Some(dot_pos) = line_text.find(". ") {
+        let head = &line_text[..dot_pos];
+        if !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()) {
+            let n: usize = head.parse().unwrap_or(1);
+            Some((dot_pos + 2, format!("{}. ", n + 1)))
+        } else if !head.is_empty() && head.bytes().all(|b| b.is_ascii_lowercase()) {
+            let idx = alpha_to_index(head, false).unwrap_or(1);
+            Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, false))))
+        } else if !head.is_empty() && head.bytes().all(|b| b.is_ascii_uppercase()) {
+            let idx = alpha_to_index(head, true).unwrap_or(1);
+            Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, true))))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let Some((prefix_chars, next)) = next_prefix else {
+        return false;
+    };
+
+    let after_prefix = line_text.chars().skip(prefix_chars).collect::<String>();
+    if after_prefix.trim().is_empty() {
+        // Empty list item: remove prefix and exit the list.
+        let mut del_end = line_start;
+        del_end.forward_chars(prefix_chars as i32);
+        buffer.begin_user_action();
+        buffer.delete(&mut line_start, &mut del_end);
+        buffer.end_user_action();
+        return true;
+    }
+
+    // Insert newline + next sequential prefix at cursor.
+    let mut ins = cursor;
+    let insert_text = format!("\n{next}");
+    buffer.begin_user_action();
+    buffer.insert(&mut ins, &insert_text);
+    buffer.end_user_action();
+    true
+}
 
 /// Extracts the current selection as plain text and rich `Block`s.
 pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Block>)> {
@@ -1225,7 +1491,11 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
             line_end.forward_to_line_end();
         }
 
-        let seg_start = if line == start.line() { start } else { line_start };
+        let seg_start = if line == start.line() {
+            start
+        } else {
+            line_start
+        };
         let seg_end = if line == end_line { end } else { line_end };
 
         let align = align_from_iter(&line_start);
@@ -1248,7 +1518,8 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
                         && prev.strikethrough == seg.strikethrough
                         && prev.color == seg.color
                         && prev.highlight == seg.highlight
-                        && prev.font_size == seg.font_size && prev.font_family == seg.font_family
+                        && prev.font_size == seg.font_size
+                        && prev.font_family == seg.font_family
                         && prev.link == seg.link
                     {
                         prev.text.push_str(&seg.text);
@@ -1414,10 +1685,16 @@ mod tests {
             Block::Heading {
                 level: 1,
                 align: TextAlign::Left,
-                spans: vec![Span { text: "Title".to_string(), ..Default::default() }],
+                spans: vec![Span {
+                    text: "Title".to_string(),
+                    ..Default::default()
+                }],
             },
             Block::Quote {
-                spans: vec![Span { text: "A quote".to_string(), ..Default::default() }],
+                spans: vec![Span {
+                    text: "A quote".to_string(),
+                    ..Default::default()
+                }],
             },
             Block::Code {
                 language: None,

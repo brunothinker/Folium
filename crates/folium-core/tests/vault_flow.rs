@@ -105,7 +105,9 @@ fn folder_trash_and_restore_preserves_hierarchy() {
     assert!(vault.list_trashed_folders().unwrap().is_empty());
     assert!(vault.list_trashed_notes().unwrap().is_empty());
 
-    let restored_note = vault.load_note(&note.id).expect("failed to load restored note");
+    let restored_note = vault
+        .load_note(&note.id)
+        .expect("failed to load restored note");
     assert_eq!(restored_note.folder_id.as_deref(), Some(child.id.as_str()));
     assert_eq!(restored_note.deleted_at, None);
 
@@ -143,7 +145,6 @@ fn config_persistence_roundtrip() {
 
     let _ = fs::remove_dir_all(&dir);
 }
-
 
 #[test]
 fn rich_blocks_and_spans_roundtrip() {
@@ -187,7 +188,9 @@ fn rich_blocks_and_spans_roundtrip() {
         },
     ];
 
-    vault.save_note(&note).expect("failed to save formatted note");
+    vault
+        .save_note(&note)
+        .expect("failed to save formatted note");
     let loaded = vault.load_note(&note.id).expect("failed to reload note");
     assert_eq!(loaded.blocks, note.blocks);
 

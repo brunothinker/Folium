@@ -33,7 +33,6 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-
 /// Decides which sidebar item `(is_note, id)` should receive Delete/Rename.
 #[allow(dead_code)]
 pub fn resolve_hover_shortcut_target(
@@ -125,7 +124,10 @@ mod tests {
         let folder_hover = Some((false, "folder-1".to_string()));
 
         // Never delete/rename when an Entry (search/inline rename) has focus.
-        assert_eq!(resolve_hover_shortcut_target(true, false, note_hover.as_ref()), None);
+        assert_eq!(
+            resolve_hover_shortcut_target(true, false, note_hover.as_ref()),
+            None
+        );
         // Never delete/rename when nothing is hovered, even in the editor.
         assert_eq!(resolve_hover_shortcut_target(false, true, None), None);
         assert_eq!(resolve_hover_shortcut_target(false, false, None), None);
