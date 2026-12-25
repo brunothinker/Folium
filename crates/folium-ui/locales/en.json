@@ -128,5 +128,8 @@
   "info.chars": "chars",
   "time.week": "w",
   "time.month": "mo",
-  "time.year": "y"
+  "time.year": "y",
+  "editor.find_placeholder": "Find in note (Ctrl+F)...",
+  "editor.find_prev": "Previous match (Shift+Enter)",
+  "editor.find_next": "Next match (Enter)"
 }

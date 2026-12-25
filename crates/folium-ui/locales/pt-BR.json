@@ -128,5 +128,8 @@
   "info.chars": "caracteres",
   "time.week": "sem",
   "time.month": "mês",
-  "time.year": "a"
+  "time.year": "a",
+  "editor.find_placeholder": "Buscar na nota (Ctrl+F)...",
+  "editor.find_prev": "Ocorrência anterior (Shift+Enter)",
+  "editor.find_next": "Próxima ocorrência (Enter)"
 }

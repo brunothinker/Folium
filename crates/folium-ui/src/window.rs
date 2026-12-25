@@ -238,6 +238,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     // Content views.
     install_editor_css();
     let editor = build_editor_view(&window, &state, &i18n, &top_bars_size_group);
+    let bottom_bars_size_group = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
+    bottom_bars_size_group.add_widget(&footer_row);
+    bottom_bars_size_group.add_widget(&editor.status_bar);
     let trash_view = build_trash_view(&i18n);
 
     let welcome_toolbar = adw::ToolbarView::new();

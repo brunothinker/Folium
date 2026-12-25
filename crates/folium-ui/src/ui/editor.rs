@@ -26,6 +26,7 @@ pub struct EditorView {
     pub pop_chk_on_type: gtk4::CheckButton,
     pub delay_spin: gtk4::SpinButton,
     pub delay_row: adw::ActionRow,
+    pub status_bar: gtk4::CenterBox,
 }
 
 pub fn install_editor_css() {
@@ -97,6 +98,17 @@ pub fn build_editor_view(
 
     let buffer = gtk4::TextBuffer::new(None);
     buffer_adapter::init_tag_table(&buffer.tag_table());
+    let search_match_tag = gtk4::TextTag::builder()
+        .name("search:match")
+        .background_rgba(&gtk4::gdk::RGBA::new(0.65, 0.35, 0.85, 0.28))
+        .build();
+    let search_current_tag = gtk4::TextTag::builder()
+        .name("search:current")
+        .background_rgba(&gtk4::gdk::RGBA::new(0.70, 0.30, 0.88, 0.72))
+        .foreground("#ffffff")
+        .build();
+    buffer.tag_table().add(&search_match_tag);
+    buffer.tag_table().add(&search_current_tag);
     let text_view = gtk4::TextView::builder()
         .buffer(&buffer)
         .wrap_mode(gtk4::WrapMode::WordChar)
@@ -109,12 +121,18 @@ pub fn build_editor_view(
         .css_classes(["folium-page-view"])
         .build();
 
+    // Clear active find-in-note highlights when clicking anywhere in the editor.
+    let clear_find_on_click: RebuildFn = Rc::new(RefCell::new(None));
     // Toggle checklist marker when clicking on the leading glyph.
     {
         let click = gtk4::GestureClick::builder().button(1).build();
         let tv_c = text_view.clone();
         let buf_c = buffer.clone();
+        let cf_c = Rc::clone(&clear_find_on_click);
         click.connect_pressed(move |_, _, x, y| {
+            if let Some(ref f) = *cf_c.borrow() {
+                f();
+            }
             let (bx, by) =
                 tv_c.window_to_buffer_coords(gtk4::TextWindowType::Widget, x as i32, y as i32);
             if let Some(iter) = tv_c.iter_at_location(bx, by) {
@@ -903,22 +921,237 @@ pub fn build_editor_view(
 
     let topbar_bottom_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
 
-    // Status bar with live word/character count and zoom controls.
-    let status_bar = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(12)
-        .margin_top(4)
-        .margin_bottom(4)
-        .margin_start(14)
+    // Bottom bar: find-in-note (left), zoom (center), word/char stats (right).
+    let status_bar = gtk4::CenterBox::builder()
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
         .margin_end(14)
         .build();
+
+    let find_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let find_entry = gtk4::SearchEntry::builder()
+        .placeholder_text(i18n.t("editor.find_placeholder"))
+        .width_chars(22)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let find_count_label = gtk4::Label::builder()
+        .label("")
+        .width_chars(5)
+        .css_classes(["caption", "dim-label", "numeric"])
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let find_prev_btn = gtk4::Button::builder()
+        .icon_name("go-up-symbolic")
+        .tooltip_text(i18n.t("editor.find_prev"))
+        .css_classes(["flat", "circular"])
+        .sensitive(false)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let find_next_btn = gtk4::Button::builder()
+        .icon_name("go-down-symbolic")
+        .tooltip_text(i18n.t("editor.find_next"))
+        .css_classes(["flat", "circular"])
+        .sensitive(false)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    find_box.append(&find_entry);
+    find_box.append(&find_count_label);
+    find_box.append(&find_prev_btn);
+    find_box.append(&find_next_btn);
+
+    {
+        let entry_c = find_entry.clone();
+        *clear_find_on_click.borrow_mut() = Some(Rc::new(move || {
+            if !entry_c.text().is_empty() {
+                entry_c.set_text("");
+            }
+        }));
+    }
+
+    let find_matches: Rc<RefCell<Vec<(i32, i32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let find_index: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+
+    let highlight_match: Rc<dyn Fn(usize)> = {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        let matches = Rc::clone(&find_matches);
+        let idx_rc = Rc::clone(&find_index);
+        let cnt_lbl = find_count_label.clone();
+        let cur_tag = search_current_tag.clone();
+        let flag = Rc::clone(&is_restoring_history);
+        Rc::new(move |idx: usize| {
+            *flag.borrow_mut() = true;
+            buf.remove_tag(&cur_tag, &buf.start_iter(), &buf.end_iter());
+            let list = matches.borrow();
+            if list.is_empty() {
+                *flag.borrow_mut() = false;
+                cnt_lbl.set_label("");
+                return;
+            }
+            let wrapped = idx % list.len();
+            *idx_rc.borrow_mut() = wrapped;
+            let (s_off, e_off) = list[wrapped];
+            let s = buf.iter_at_offset(s_off);
+            let e = buf.iter_at_offset(e_off);
+            buf.apply_tag(&cur_tag, &s, &e);
+            buf.select_range(&s, &e);
+            *flag.borrow_mut() = false;
+            let mut mark_iter = s;
+            tv.scroll_to_iter(&mut mark_iter, 0.15, false, 0.0, 0.0);
+            cnt_lbl.set_label(&format!("{}/{}", wrapped + 1, list.len()));
+        })
+    };
+
+    let run_find: Rc<dyn Fn(bool)> = {
+        let entry = find_entry.clone();
+        let buf = buffer.clone();
+        let matches = Rc::clone(&find_matches);
+        let idx_rc = Rc::clone(&find_index);
+        let cnt_lbl = find_count_label.clone();
+        let prev_btn = find_prev_btn.clone();
+        let next_btn = find_next_btn.clone();
+        let hl = Rc::clone(&highlight_match);
+        let match_tag = search_match_tag.clone();
+        let cur_tag = search_current_tag.clone();
+        let flag = Rc::clone(&is_restoring_history);
+        Rc::new(move |jump_to_first: bool| {
+            let query = entry.text().to_string().to_lowercase();
+            let mut found = Vec::new();
+
+            *flag.borrow_mut() = true;
+            buf.remove_tag(&match_tag, &buf.start_iter(), &buf.end_iter());
+            buf.remove_tag(&cur_tag, &buf.start_iter(), &buf.end_iter());
+            if !query.is_empty() {
+                let mut cur = buf.start_iter();
+                while let Some((s, e)) = cur.forward_search(
+                    &query,
+                    gtk4::TextSearchFlags::CASE_INSENSITIVE,
+                    None,
+                ) {
+                    buf.apply_tag(&match_tag, &s, &e);
+                    found.push((s.offset(), e.offset()));
+                    cur = e;
+                }
+            }
+            *flag.borrow_mut() = false;
+
+            let count = found.len();
+            *matches.borrow_mut() = found;
+            let has_matches = count > 0;
+            prev_btn.set_sensitive(has_matches);
+            next_btn.set_sensitive(has_matches);
+
+            if query.is_empty() {
+                cnt_lbl.set_label("");
+            } else if count == 0 {
+                cnt_lbl.set_label("0/0");
+            } else if jump_to_first {
+                *idx_rc.borrow_mut() = 0;
+                hl(0);
+            } else {
+                let cur_i = (*idx_rc.borrow()).min(count - 1);
+                hl(cur_i);
+            }
+        })
+    };
+
+    {
+        let rf = Rc::clone(&run_find);
+        find_entry.connect_search_changed(move |_| rf(true));
+    }
+    {
+        let hl = Rc::clone(&highlight_match);
+        let matches = Rc::clone(&find_matches);
+        let idx_rc = Rc::clone(&find_index);
+        find_next_btn.connect_clicked(move |_| {
+            let len = matches.borrow().len();
+            if len > 0 {
+                let next = (*idx_rc.borrow() + 1) % len;
+                hl(next);
+            }
+        });
+    }
+    {
+        let hl = Rc::clone(&highlight_match);
+        let matches = Rc::clone(&find_matches);
+        let idx_rc = Rc::clone(&find_index);
+        find_prev_btn.connect_clicked(move |_| {
+            let len = matches.borrow().len();
+            if len > 0 {
+                let prev = (*idx_rc.borrow() + len - 1) % len;
+                hl(prev);
+            }
+        });
+    }
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let hl = Rc::clone(&highlight_match);
+        let matches = Rc::clone(&find_matches);
+        let idx_rc = Rc::clone(&find_index);
+        let entry_c = find_entry.clone();
+        let tv_c = text_view.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+            if key == gtk4::gdk::Key::Escape {
+                entry_c.set_text("");
+                tv_c.grab_focus();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter) {
+                let len = matches.borrow().len();
+                if len > 0 {
+                    let target = if shift {
+                        (*idx_rc.borrow() + len - 1) % len
+                    } else {
+                        (*idx_rc.borrow() + 1) % len
+                    };
+                    hl(target);
+                }
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        find_entry.add_controller(key_ctrl);
+    }
+
+    // Ctrl+F on the window focuses the find-in-note entry.
+    {
+        let key_ctrl = gtk4::EventControllerKey::new();
+        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let entry_c = find_entry.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
+            let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+            if ctrl
+                && !shift
+                && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("f")).unwrap_or(false)
+            {
+                entry_c.grab_focus();
+                entry_c.select_region(0, -1);
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        window.add_controller(key_ctrl);
+    }
 
     let lbl_words_unit = i18n.t("editor.words").to_string();
     let lbl_chars_unit = i18n.t("editor.chars").to_string();
     let stats_label = gtk4::Label::builder()
         .label(format!("0 {lbl_words_unit} • 0 {lbl_chars_unit}"))
-        .xalign(0.0)
-        .hexpand(true)
+        .xalign(1.0)
+        .valign(gtk4::Align::Center)
         .css_classes(["caption", "dim-label", "numeric"])
         .build();
 
@@ -926,11 +1159,13 @@ pub fn build_editor_view(
         let stats_lbl = stats_label.clone();
         let lw = lbl_words_unit.clone();
         let lc = lbl_chars_unit.clone();
+        let rf = Rc::clone(&run_find);
         buffer.connect_changed(move |buf| {
             let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
             let words = text.split_whitespace().count();
             let chars = text.chars().count();
             stats_lbl.set_label(&format!("{words} {lw} • {chars} {lc}"));
+            rf(false);
         });
     }
 
@@ -1070,8 +1305,9 @@ pub fn build_editor_view(
     zoom_box.append(&zoom_in_btn);
     zoom_box.append(&zoom_reset_btn);
 
-    status_bar.append(&stats_label);
-    status_bar.append(&zoom_box);
+    status_bar.set_start_widget(Some(&find_box));
+    status_bar.set_center_widget(Some(&zoom_box));
+    status_bar.set_end_widget(Some(&stats_label));
 
     let editor_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -1267,5 +1503,6 @@ pub fn build_editor_view(
         pop_chk_on_type: chk_on_type,
         delay_spin,
         delay_row,
+        status_bar,
     }
 }
