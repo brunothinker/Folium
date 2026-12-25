@@ -294,11 +294,17 @@ pub fn build_editor_view(
         buffer.connect_remove_tag(move |_, _, _, _| s2());
     }
 
+    let rich_clipboard: Rc<RefCell<Option<(String, Vec<Block>)>>> = Rc::new(RefCell::new(None));
     {
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let undo_fn = Rc::clone(&do_undo);
         let redo_fn = Rc::clone(&do_redo);
+        let buf_clip = buffer.clone();
+        let tv_clip = text_view.clone();
+        let rich_clip = Rc::clone(&rich_clipboard);
+        let rec_clip = Rc::clone(&record_snapshot);
+        let flag_clip = Rc::clone(&is_restoring_history);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
@@ -311,6 +317,57 @@ pub fn build_editor_view(
                     || (shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("z")).unwrap_or(false)))
             {
                 redo_fn();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if ctrl && !shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("c")).unwrap_or(false) {
+                if let Some((plain, blocks)) = buffer_adapter::extract_selection_blocks(&buf_clip) {
+                    tv_clip.clipboard().set_text(&plain);
+                    *rich_clip.borrow_mut() = Some((plain, blocks));
+                }
+                return gtk4::glib::Propagation::Stop;
+            }
+            if ctrl && !shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("x")).unwrap_or(false) {
+                if let Some((plain, blocks)) = buffer_adapter::extract_selection_blocks(&buf_clip) {
+                    tv_clip.clipboard().set_text(&plain);
+                    *rich_clip.borrow_mut() = Some((plain, blocks));
+                    if let Some((mut s, mut e)) = buf_clip.selection_bounds() {
+                        buf_clip.begin_user_action();
+                        buf_clip.delete(&mut s, &mut e);
+                        buf_clip.end_user_action();
+                    }
+                    rec_clip();
+                }
+                return gtk4::glib::Propagation::Stop;
+            }
+            if ctrl && !shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("v")).unwrap_or(false) {
+                let buf_p = buf_clip.clone();
+                let rich_p = Rc::clone(&rich_clip);
+                let rec_p = Rc::clone(&rec_clip);
+                let flag_p = Rc::clone(&flag_clip);
+                tv_clip.clipboard().read_text_async(None::<&gtk4::gio::Cancellable>, move |res| {
+                    if let Ok(Some(text)) = res {
+                        let text_str = text.to_string();
+                        let rich_match = rich_p
+                            .borrow()
+                            .as_ref()
+                            .filter(|(plain, _)| plain == &text_str)
+                            .map(|(_, blocks)| blocks.clone());
+
+                        if let Some(blocks) = rich_match {
+                            *flag_p.borrow_mut() = true;
+                            buffer_adapter::insert_blocks_at_cursor(&buf_p, &blocks);
+                            *flag_p.borrow_mut() = false;
+                        } else {
+                            buf_p.begin_user_action();
+                            if let Some((mut s, mut e)) = buf_p.selection_bounds() {
+                                buf_p.delete(&mut s, &mut e);
+                            }
+                            buf_p.insert_at_cursor(&text_str);
+                            buf_p.end_user_action();
+                        }
+                        rec_p();
+                    }
+                });
                 return gtk4::glib::Propagation::Stop;
             }
             gtk4::glib::Propagation::Proceed
