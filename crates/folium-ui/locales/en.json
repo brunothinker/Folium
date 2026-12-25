@@ -125,5 +125,8 @@
   "editor.zoom_out": "Zoom out",
   "editor.zoom_in": "Zoom in",
   "editor.zoom_reset": "Reset zoom (100%)",
-  "info.chars": "chars"
+  "info.chars": "chars",
+  "time.week": "w",
+  "time.month": "mo",
+  "time.year": "y"
 }

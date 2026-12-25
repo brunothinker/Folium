@@ -15,7 +15,7 @@ A fast, lightweight, local-first notes app for Ubuntu/GNOME, built with Rust and
 
 Inspired by Samsung Notes and built around local ownership, **Folium** keeps everything on your machine—no accounts, no sync servers, and no unnecessary bloat.
 
-- **Local-First & Private:** User-selected vault (defaulting to `~/Documents/Notas`), zero telemetry, no cloud dependency.
+- **Local-First & Private:** User-selected vault (defaulting to `~/Documents/Notes`), zero telemetry, no cloud dependency.
 - **Safe Persistence:** Each note is stored as a UUID JSON file with atomic writes (`.tmp` + `fsync` + `rename`) and an internal `.trash/` folder.
 - **Virtual Organization:** Cards home screen, folders/subfolders in `folders.json`, and note moves without breaking file paths.
 - **Native GNOME UX:** Collapsible sidebars, top formatting bar, keyboard shortcuts, and XDG-compliant config/cache paths.

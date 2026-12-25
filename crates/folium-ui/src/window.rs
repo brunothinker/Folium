@@ -315,7 +315,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     .and_then(|v| match v.list_notes() {
                         Ok(list) => Some(list),
                         Err(err) => {
-                            eprintln!("Erro ao listar notas do vault: {err}");
+                            eprintln!("Failed to list vault notes: {err}");
                             None
                         }
                     })
@@ -335,17 +335,28 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         notes.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()))
                     }
                 }
-                let folders: Vec<Folder> = st
+                let mut folders: Vec<Folder> = st
                     .vault
                     .as_ref()
                     .and_then(|v| match v.load_folders() {
                         Ok(list) => Some(list),
                         Err(err) => {
-                            eprintln!("Erro ao carregar pastas do vault: {err}");
+                            eprintln!("Failed to load vault folders: {err}");
                             None
                         }
                     })
                     .unwrap_or_default();
+                match st.config.sort_order {
+                    SortOrder::NameAsc => {
+                        folders.sort_by_key(|f| f.name.to_lowercase());
+                    }
+                    SortOrder::NameDesc => {
+                        folders.sort_by_key(|f| std::cmp::Reverse(f.name.to_lowercase()));
+                    }
+                    SortOrder::UpdatedDesc | SortOrder::AccessedDesc | SortOrder::CreatedDesc => {
+                        folders.sort_by_key(|f| std::cmp::Reverse(f.created_at));
+                    }
+                }
                 let active = st.active_note.as_ref().map(|n| n.id.clone());
                 let cur_folder = st.current_folder.clone();
                 let expanded = st.expanded_folders.clone();
@@ -364,7 +375,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     .and_then(|v| match v.list_trashed_folders() {
                         Ok(list) => Some(list),
                         Err(err) => {
-                            eprintln!("Erro ao listar pastas na lixeira: {err}");
+                            eprintln!("Failed to list trashed folders: {err}");
                             None
                         }
                     })
@@ -375,7 +386,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     .and_then(|v| match v.list_trashed_notes() {
                         Ok(list) => Some(list),
                         Err(err) => {
-                            eprintln!("Erro ao listar notas na lixeira: {err}");
+                            eprintln!("Failed to list trashed notes: {err}");
                             None
                         }
                     })

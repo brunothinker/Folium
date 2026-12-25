@@ -9,7 +9,14 @@ use libadwaita::prelude::*;
 
 use crate::state::{AppState, RefreshCallback, now_unix};
 
-fn format_relative_short(ts: i64, now: i64, now_label: &str) -> String {
+fn format_relative_short(
+    ts: i64,
+    now: i64,
+    now_label: &str,
+    week_unit: &str,
+    month_unit: &str,
+    year_unit: &str,
+) -> String {
     let diff = (now - ts).max(0);
     if diff < 60 {
         now_label.to_string()
@@ -20,11 +27,11 @@ fn format_relative_short(ts: i64, now: i64, now_label: &str) -> String {
     } else if diff < 604_800 {
         format!("{}d", diff / 86_400)
     } else if diff < 2_592_000 {
-        format!("{}sem", diff / 604_800)
+        format!("{}{week_unit}", diff / 604_800)
     } else if diff < 31_536_000 {
-        format!("{}mês", diff / 2_592_000)
+        format!("{}{month_unit}", diff / 2_592_000)
     } else {
-        format!("{}a", diff / 31_536_000)
+        format!("{}{year_unit}", diff / 31_536_000)
     }
 }
 
@@ -710,8 +717,23 @@ pub fn populate_tree_level(
         row.add_prefix(&prefix_box);
 
         let accessed_ts = note.last_accessed_at.unwrap_or(note.updated_at);
-        let time_now_label = state.borrow().i18n.t("time.now").to_string();
-        let short_time = format_relative_short(accessed_ts, now_unix(), &time_now_label);
+        let (time_now_label, time_week, time_month, time_year) = {
+            let st = state.borrow();
+            (
+                st.i18n.t("time.now").to_string(),
+                st.i18n.t("time.week").to_string(),
+                st.i18n.t("time.month").to_string(),
+                st.i18n.t("time.year").to_string(),
+            )
+        };
+        let short_time = format_relative_short(
+            accessed_ts,
+            now_unix(),
+            &time_now_label,
+            &time_week,
+            &time_month,
+            &time_year,
+        );
         let time_label = gtk4::Label::builder()
             .label(&short_time)
             .tooltip_text(format_timestamp_full(accessed_ts))

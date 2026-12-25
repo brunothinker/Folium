@@ -134,7 +134,7 @@ pub fn build_settings_view(
                 let mut s = st.borrow_mut();
                 let cfg_path = s.config_path.clone();
                 if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
-                    eprintln!("Erro ao salvar auto-save: {err}");
+                    eprintln!("Failed to save auto-save setting: {err}");
                 }
             }
             *sync.borrow_mut() = false;

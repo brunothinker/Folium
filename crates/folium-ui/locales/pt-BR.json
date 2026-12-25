@@ -125,5 +125,8 @@
   "editor.zoom_out": "Diminuir zoom",
   "editor.zoom_in": "Aumentar zoom",
   "editor.zoom_reset": "Resetar zoom (100%)",
-  "info.chars": "caracteres"
+  "info.chars": "caracteres",
+  "time.week": "sem",
+  "time.month": "mês",
+  "time.year": "a"
 }
