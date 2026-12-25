@@ -131,5 +131,16 @@
   "time.year": "y",
   "editor.find_placeholder": "Find in note (Ctrl+F)...",
   "editor.find_prev": "Previous match (Shift+Enter)",
-  "editor.find_next": "Next match (Enter)"
+  "editor.find_next": "Next match (Enter)",
+  "toolbar.h1": "Heading 1",
+  "toolbar.h2": "Heading 2",
+  "toolbar.h3": "Heading 3",
+  "toolbar.divider": "Insert divider",
+  "toolbar.link": "Insert link",
+  "link.placeholder": "https://example.com",
+  "link.apply": "Apply",
+  "link.remove": "Remove link",
+  "toolbar.heading": "Heading style",
+  "toolbar.normal": "Normal",
+  "link.open": "Open in browser"
 }

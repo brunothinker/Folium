@@ -131,5 +131,16 @@
   "time.year": "a",
   "editor.find_placeholder": "Buscar na nota (Ctrl+F)...",
   "editor.find_prev": "Ocorrência anterior (Shift+Enter)",
-  "editor.find_next": "Próxima ocorrência (Enter)"
+  "editor.find_next": "Próxima ocorrência (Enter)",
+  "toolbar.h1": "Título 1",
+  "toolbar.h2": "Título 2",
+  "toolbar.h3": "Título 3",
+  "toolbar.divider": "Inserir divisor",
+  "toolbar.link": "Inserir link",
+  "link.placeholder": "https://exemplo.com",
+  "link.apply": "Aplicar",
+  "link.remove": "Remover link",
+  "toolbar.heading": "Estilo de título",
+  "toolbar.normal": "Normal",
+  "link.open": "Abrir no navegador"
 }

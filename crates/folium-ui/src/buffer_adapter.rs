@@ -56,6 +56,61 @@ pub fn init_tag_table(table: &TextTagTable) {
             .justification(Justification::Fill)
             .build(),
     );
+    ensure(
+        TextTag::builder()
+            .name("block:h1")
+            .size_points(24.0)
+            .weight(pango::Weight::Bold.into_glib())
+            .pixels_above_lines(12)
+            .pixels_below_lines(6)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:h2")
+            .size_points(19.0)
+            .weight(pango::Weight::Bold.into_glib())
+            .pixels_above_lines(10)
+            .pixels_below_lines(4)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:h3")
+            .size_points(15.0)
+            .weight(pango::Weight::Bold.into_glib())
+            .pixels_above_lines(8)
+            .pixels_below_lines(4)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:quote")
+            .style(pango::Style::Italic)
+            .left_margin(64)
+            .foreground("#9a9996")
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:code")
+            .family("monospace")
+            .background_rgba(&gtk4::gdk::RGBA::new(0.5, 0.5, 0.5, 0.14))
+            .left_margin(56)
+            .right_margin(48)
+            .build(),
+    );
+    ensure(
+        TextTag::builder()
+            .name("block:divider")
+            .justification(Justification::Center)
+            .foreground("#77767b")
+            .size_points(12.0)
+            .editable(false)
+            .pixels_above_lines(8)
+            .pixels_below_lines(8)
+            .build(),
+    );
 }
 
 fn ensure_size_tag(table: &TextTagTable, points: f64) -> TextTag {
@@ -90,6 +145,202 @@ fn ensure_bg_tag(table: &TextTagTable, hex: &str) -> TextTag {
     let tag = TextTag::builder().name(&name).background(hex).build();
     table.add(&tag);
     tag
+}
+
+fn ensure_link_tag(table: &TextTagTable, url: &str) -> TextTag {
+    let name = format!("link:{url}");
+    if let Some(existing) = table.lookup(&name) {
+        return existing;
+    }
+    let tag = TextTag::builder()
+        .name(&name)
+        .foreground("#3584e4")
+        .underline(pango::Underline::Single)
+        .build();
+    table.add(&tag);
+    tag
+}
+
+/// Visual placeholder line used to represent `Block::Divider` in the buffer.
+pub const DIVIDER_TEXT: &str = "─────────────────────────────────────────────────────────────────────────────────────────────────────────";
+
+/// Returns the URL of a `link:<URL>` tag at `iter`, if present.
+pub fn link_at_iter(iter: &TextIter) -> Option<String> {
+    for tag in iter.tags() {
+        if let Some(name) = tag.name()
+            && let Some(url) = name.strip_prefix("link:")
+        {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
+/// Automatically detects `http://` and `https://` URLs in the buffer and applies `link:<URL>` tags.
+pub fn autolink_buffer(buffer: &TextBuffer) {
+    let table = buffer.tag_table();
+    let line_count = buffer.line_count();
+    for line in 0..line_count {
+        let Some(line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = line_start;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let text = buffer.text(&line_start, &line_end, false).to_string();
+        let mut search_from = 0usize;
+        while search_from < text.len() {
+            let slice = &text[search_from..];
+            let next_http = slice.find("http://");
+            let next_https = slice.find("https://");
+            let rel_pos = match (next_http, next_https) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => break,
+            };
+            let url_byte_start = search_from + rel_pos;
+            let rest = &text[url_byte_start..];
+            let url_byte_len = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+                .unwrap_or(rest.len());
+            let raw_url = &rest[..url_byte_len];
+            let url = raw_url.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if !url.is_empty() {
+                let char_start = text[..url_byte_start].chars().count() as i32;
+                let char_len = url.chars().count() as i32;
+                let mut s = line_start;
+                s.forward_chars(char_start);
+                let mut e = s;
+                e.forward_chars(char_len);
+                if link_at_iter(&s).as_deref() != Some(url) {
+                    let tag = ensure_link_tag(&table, url);
+                    buffer.apply_tag(&tag, &s, &e);
+                }
+            }
+            search_from = url_byte_start + url_byte_len.max(1);
+        }
+    }
+}
+
+/// Toggles a block tag (`block:h1`, `block:h2`, `block:h3`, `block:quote`, `block:code`)
+/// on the selected lines or the cursor line.
+#[allow(dead_code)]
+pub fn toggle_block_tag(buffer: &TextBuffer, tag_name: &str) {
+    let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    start.set_line_offset(0);
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+
+    let Some(target_tag) = buffer.tag_table().lookup(tag_name) else {
+        return;
+    };
+    let already_active = start.has_tag(&target_tag);
+
+    buffer.begin_user_action();
+    remove_tags_with_prefix(buffer, &start, &end, "block:");
+    if !already_active {
+        buffer.apply_tag(&target_tag, &start, &end);
+    }
+    buffer.end_user_action();
+}
+
+/// Sets the exact `block:*` tag (or clears all `block:h*` when `None`) on the active line/selection.
+pub fn set_heading_tag(buffer: &TextBuffer, tag_name: Option<&str>) {
+    let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    start.set_line_offset(0);
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    let table = buffer.tag_table();
+    for name in ["block:h1", "block:h2", "block:h3"] {
+        if let Some(t) = table.lookup(name) {
+            buffer.remove_tag(&t, &start, &end);
+        }
+    }
+    if let Some(name) = tag_name
+        && let Some(t) = table.lookup(name)
+    {
+        buffer.apply_tag(&t, &start, &end);
+    }
+}
+
+/// Returns the current heading tag (`block:h1`..`block:h3`) at the cursor line, if any.
+pub fn current_heading_tag(buffer: &TextBuffer) -> Option<&'static str> {
+    let mut iter = buffer.iter_at_offset(buffer.cursor_position());
+    iter.set_line_offset(0);
+    for tag in iter.tags() {
+        let Some(name) = tag.name() else {
+            continue;
+        };
+        match name.as_str() {
+            "block:h1" => return Some("block:h1"),
+            "block:h2" => return Some("block:h2"),
+            "block:h3" => return Some("block:h3"),
+            _ => {}
+        }
+    }
+    None
+}
+
+
+/// Returns true if the given line has the `block:divider` tag.
+pub fn is_divider_line(buffer: &TextBuffer, line: i32) -> bool {
+    let Some(dt) = buffer.tag_table().lookup("block:divider") else {
+        return false;
+    };
+    let Some(iter) = buffer.iter_at_line(line) else {
+        return false;
+    };
+    iter.has_tag(&dt)
+}
+
+/// Deletes an entire divider line and clears the `block:divider` tag so the line is editable again.
+pub fn delete_divider_line(buffer: &TextBuffer, line: i32) -> bool {
+    if !is_divider_line(buffer, line) {
+        return false;
+    }
+    let Some(mut start) = buffer.iter_at_line(line) else {
+        return false;
+    };
+    let mut end = start;
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    if let Some(dt) = buffer.tag_table().lookup("block:divider") {
+        buffer.remove_tag(&dt, &start, &end);
+    }
+    buffer.begin_user_action();
+    buffer.delete(&mut start, &mut end);
+    buffer.end_user_action();
+    true
+}
+
+/// Inserts a divider block at the current cursor position.
+pub fn insert_divider(buffer: &TextBuffer) {
+    let table = buffer.tag_table();
+    let Some(tag) = table.lookup("block:divider") else {
+        return;
+    };
+    buffer.begin_user_action();
+    let mut iter = buffer.iter_at_offset(buffer.cursor_position());
+    if iter.line_offset() > 0 {
+        buffer.insert(&mut iter, "\n");
+    }
+    let start_off = iter.offset();
+    buffer.insert(&mut iter, DIVIDER_TEXT);
+    let start = buffer.iter_at_offset(start_off);
+    buffer.apply_tag(&tag, &start, &iter);
+    buffer.insert(&mut iter, "\n");
+    buffer.end_user_action();
 }
 
 fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter, prefix: &str) {
@@ -132,9 +383,9 @@ pub fn apply_font_size(buffer: &TextBuffer, points: f64) {
 
 /// Applies a font size over an explicit range, keeping leading checklist markers aligned.
 pub fn apply_font_size_range(buffer: &TextBuffer, start: &TextIter, end: &TextIter, points: f64) {
-    remove_tags_with_prefix(buffer, start, end, "size:");
-    let tag = ensure_size_tag(&buffer.tag_table(), points);
-    buffer.apply_tag(&tag, start, end);
+    let table = buffer.tag_table();
+    let divider_tag = table.lookup("block:divider");
+    let tag = ensure_size_tag(&table, points);
 
     let start_line = start.line();
     let end_line = end.line();
@@ -142,10 +393,21 @@ pub fn apply_font_size_range(buffer: &TextBuffer, start: &TextIter, end: &TextIt
         let Some(line_start) = buffer.iter_at_line(line) else {
             continue;
         };
+        if let Some(ref dt) = divider_tag
+            && line_start.has_tag(dt)
+        {
+            continue;
+        }
         let mut line_end = line_start;
         if !line_end.ends_line() {
             line_end.forward_to_line_end();
         }
+
+        let seg_start = if line == start_line { *start } else { line_start };
+        let seg_end = if line == end_line { *end } else { line_end };
+        remove_tags_with_prefix(buffer, &seg_start, &seg_end, "size:");
+        buffer.apply_tag(&tag, &seg_start, &seg_end);
+
         let line_text = buffer.text(&line_start, &line_end, false);
         if line_text.starts_with("☐ ") || line_text.starts_with("☑ ") {
             let mut prefix_end = line_start;
@@ -608,9 +870,17 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                     buffer.apply_tag(&tag, &line_start, &iter);
                 }
             }
-            Block::Heading { align, spans, .. } => {
+            Block::Heading { level, align, spans } => {
                 insert_spans(buffer, &mut iter, spans);
                 let line_start = buffer.iter_at_offset(line_start_offset);
+                let h_tag_name = match level {
+                    1 => "block:h1",
+                    2 => "block:h2",
+                    _ => "block:h3",
+                };
+                if let Some(tag) = table.lookup(h_tag_name) {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
                 let align_tag = match align {
                     TextAlign::Left => None,
                     TextAlign::Center => table.lookup("align:center"),
@@ -636,11 +906,26 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
             }
             Block::Quote { spans } => {
                 insert_spans(buffer, &mut iter, spans);
+                let line_start = buffer.iter_at_offset(line_start_offset);
+                if let Some(tag) = table.lookup("block:quote") {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
             }
             Block::Code { code, .. } => {
                 buffer.insert(&mut iter, code);
+                let line_start = buffer.iter_at_offset(line_start_offset);
+                if let Some(tag) = table.lookup("block:code") {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
             }
-            Block::Divider | Block::Image { .. } => {}
+            Block::Divider => {
+                buffer.insert(&mut iter, DIVIDER_TEXT);
+                let line_start = buffer.iter_at_offset(line_start_offset);
+                if let Some(tag) = table.lookup("block:divider") {
+                    buffer.apply_tag(&tag, &line_start, &iter);
+                }
+            }
+            Block::Image { .. } => {}
         }
     }
 }
@@ -691,6 +976,10 @@ fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
             let tag = ensure_bg_tag(&table, highlight);
             buffer.apply_tag(&tag, &start, iter);
         }
+        if let Some(ref url) = span.link {
+            let tag = ensure_link_tag(&table, url);
+            buffer.apply_tag(&tag, &start, iter);
+        }
     }
 }
 
@@ -716,6 +1005,9 @@ fn span_style_from_iter(iter: &TextIter) -> Span {
             n if n.starts_with("bg:") => {
                 span.highlight = Some(n["bg:".len()..].to_string());
             }
+            n if n.starts_with("link:") => {
+                span.link = Some(n["link:".len()..].to_string());
+            }
             _ => {}
         }
     }
@@ -737,9 +1029,27 @@ fn align_from_iter(iter: &TextIter) -> TextAlign {
     TextAlign::Left
 }
 
+fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
+    for tag in iter.tags() {
+        let Some(name) = tag.name() else {
+            continue;
+        };
+        match name.as_str() {
+            "block:h1" => return Some("block:h1"),
+            "block:h2" => return Some("block:h2"),
+            "block:h3" => return Some("block:h3"),
+            "block:quote" => return Some("block:quote"),
+            "block:code" => return Some("block:code"),
+            "block:divider" => return Some("block:divider"),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Serializes the `TextBuffer` into `Vec<Block>` using tag-toggle line sweeps.
 pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
-    let mut blocks = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
     let line_count = buffer.line_count();
 
     for line in 0..line_count {
@@ -749,6 +1059,25 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
         let mut line_end = cur;
         if !line_end.ends_line() {
             line_end.forward_to_line_end();
+        }
+
+        let block_tag = block_tag_from_iter(&cur);
+        if block_tag == Some("block:divider") {
+            blocks.push(Block::Divider);
+            continue;
+        }
+        if block_tag == Some("block:code") {
+            let line_text = buffer.text(&cur, &line_end, false).to_string();
+            if let Some(Block::Code { code, .. }) = blocks.last_mut() {
+                code.push('\n');
+                code.push_str(&line_text);
+            } else {
+                blocks.push(Block::Code {
+                    language: None,
+                    code: line_text,
+                });
+            }
+            continue;
         }
 
         let align = align_from_iter(&cur);
@@ -789,28 +1118,48 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
             }
         }
 
-        // Detect list prefixes on the first span.
-        let first_text = spans.first().map(|s| s.text.as_str()).unwrap_or("");
-        if let Some(stripped) = first_text.strip_prefix("• ") {
-            spans[0].text = stripped.to_string();
-            blocks.push(Block::BulletItem { spans });
-        } else if let Some(stripped) = strip_numbered_prefix(first_text) {
-            spans[0].text = stripped.to_string();
-            blocks.push(Block::NumberedItem { spans });
-        } else if let Some(stripped) = first_text.strip_prefix("☑ ") {
-            spans[0].text = stripped.to_string();
-            blocks.push(Block::ChecklistItem {
-                checked: true,
+        match block_tag {
+            Some("block:h1") => blocks.push(Block::Heading {
+                level: 1,
+                align,
                 spans,
-            });
-        } else if let Some(stripped) = first_text.strip_prefix("☐ ") {
-            spans[0].text = stripped.to_string();
-            blocks.push(Block::ChecklistItem {
-                checked: false,
+            }),
+            Some("block:h2") => blocks.push(Block::Heading {
+                level: 2,
+                align,
                 spans,
-            });
-        } else {
-            blocks.push(Block::Paragraph { align, spans });
+            }),
+            Some("block:h3") => blocks.push(Block::Heading {
+                level: 3,
+                align,
+                spans,
+            }),
+            Some("block:quote") => blocks.push(Block::Quote { spans }),
+            _ => {
+                // Detect list prefixes on the first span.
+                let first_text = spans.first().map(|s| s.text.as_str()).unwrap_or("");
+                if let Some(stripped) = first_text.strip_prefix("• ") {
+                    spans[0].text = stripped.to_string();
+                    blocks.push(Block::BulletItem { spans });
+                } else if let Some(stripped) = strip_numbered_prefix(first_text) {
+                    spans[0].text = stripped.to_string();
+                    blocks.push(Block::NumberedItem { spans });
+                } else if let Some(stripped) = first_text.strip_prefix("☑ ") {
+                    spans[0].text = stripped.to_string();
+                    blocks.push(Block::ChecklistItem {
+                        checked: true,
+                        spans,
+                    });
+                } else if let Some(stripped) = first_text.strip_prefix("☐ ") {
+                    spans[0].text = stripped.to_string();
+                    blocks.push(Block::ChecklistItem {
+                        checked: false,
+                        spans,
+                    });
+                } else {
+                    blocks.push(Block::Paragraph { align, spans });
+                }
+            }
         }
     }
 

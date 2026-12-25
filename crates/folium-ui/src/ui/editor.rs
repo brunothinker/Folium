@@ -123,12 +123,63 @@ pub fn build_editor_view(
 
     // Clear active find-in-note highlights when clicking anywhere in the editor.
     let clear_find_on_click: RebuildFn = Rc::new(RefCell::new(None));
-    // Toggle checklist marker when clicking on the leading glyph.
+    // Show link popover on click, or toggle checklist marker on the leading glyph.
+    let link_popover = gtk4::Popover::new();
+    link_popover.set_parent(&text_view);
+    link_popover.set_has_arrow(true);
+    link_popover.set_position(gtk4::PositionType::Bottom);
     {
-        let click = gtk4::GestureClick::builder().button(1).build();
+        let pop_cleanup = link_popover.clone();
+        text_view.connect_destroy(move |_| {
+            pop_cleanup.unparent();
+        });
+    }
+
+    let link_pop_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .margin_top(2)
+        .margin_bottom(2)
+        .margin_start(2)
+        .margin_end(2)
+        .build();
+
+    let link_btn_content = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    link_btn_content.append(&gtk4::Image::from_icon_name("adw-external-link-symbolic"));
+    link_btn_content.append(&gtk4::Label::new(Some(i18n.t("link.open"))));
+
+    let open_link_btn = gtk4::Button::builder()
+        .child(&link_btn_content)
+        .css_classes(["flat"])
+        .build();
+
+    link_pop_box.append(&open_link_btn);
+    link_popover.set_child(Some(&link_pop_box));
+
+    let active_link_url: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    {
+        let url_ref = Rc::clone(&active_link_url);
+        let win_c = window.clone();
+        let pop_c = link_popover.clone();
+        open_link_btn.connect_clicked(move |_| {
+            if let Some(url) = url_ref.borrow().clone() {
+                let launcher = gtk4::UriLauncher::new(&url);
+                launcher.launch(Some(&win_c), None::<&gtk4::gio::Cancellable>, |_| {});
+            }
+            pop_c.popdown();
+        });
+    }
+
+    {
+        let click = gtk4::GestureClick::builder().button(1).propagation_phase(gtk4::PropagationPhase::Capture).build();
         let tv_c = text_view.clone();
         let buf_c = buffer.clone();
         let cf_c = Rc::clone(&clear_find_on_click);
+        let pop_c = link_popover.clone();
+        let url_ref = Rc::clone(&active_link_url);
         click.connect_pressed(move |_, _, x, y| {
             if let Some(ref f) = *cf_c.borrow() {
                 f();
@@ -136,7 +187,17 @@ pub fn build_editor_view(
             let (bx, by) =
                 tv_c.window_to_buffer_coords(gtk4::TextWindowType::Widget, x as i32, y as i32);
             if let Some(iter) = tv_c.iter_at_location(bx, by) {
+                if let Some(url) = buffer_adapter::link_at_iter(&iter) {
+                    *url_ref.borrow_mut() = Some(url.clone());
+                    let rect = gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+                    pop_c.set_pointing_to(Some(&rect));
+                    pop_c.popup();
+                    return;
+                }
+                pop_c.popdown();
                 buffer_adapter::toggle_checkbox_at_iter(&buf_c, &iter);
+            } else {
+                pop_c.popdown();
             }
         });
         text_view.add_controller(click);
@@ -294,7 +355,8 @@ pub fn build_editor_view(
         buffer.connect_remove_tag(move |_, _, _, _| s2());
     }
 
-    let rich_clipboard: Rc<RefCell<Option<(String, Vec<Block>)>>> = Rc::new(RefCell::new(None));
+    type RichClipboard = Rc<RefCell<Option<(String, Vec<Block>)>>>;
+    let rich_clipboard: RichClipboard = Rc::new(RefCell::new(None));
     {
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -308,6 +370,71 @@ pub fn build_editor_view(
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+            if matches!(key, gtk4::gdk::Key::BackSpace | gtk4::gdk::Key::Delete) {
+                let cursor_iter = buf_clip.iter_at_offset(buf_clip.cursor_position());
+                let cur_line = cursor_iter.line();
+                if buffer_adapter::is_divider_line(&buf_clip, cur_line) {
+                    buffer_adapter::delete_divider_line(&buf_clip, cur_line);
+                    rec_clip();
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gtk4::gdk::Key::BackSpace
+                    && cursor_iter.line_offset() == 0
+                    && cur_line > 0
+                    && buffer_adapter::is_divider_line(&buf_clip, cur_line - 1)
+                {
+                    buffer_adapter::delete_divider_line(&buf_clip, cur_line - 1);
+                    rec_clip();
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gtk4::gdk::Key::Delete
+                    && cursor_iter.ends_line()
+                    && cur_line + 1 < buf_clip.line_count()
+                    && buffer_adapter::is_divider_line(&buf_clip, cur_line + 1)
+                {
+                    buffer_adapter::delete_divider_line(&buf_clip, cur_line + 1);
+                    rec_clip();
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+            // Block any typing or pasting on a divider line (even at line end).
+            {
+                let cursor_iter = buf_clip.iter_at_offset(buf_clip.cursor_position());
+                if buffer_adapter::is_divider_line(&buf_clip, cursor_iter.line()) {
+                    let is_nav = matches!(
+                        key,
+                        gtk4::gdk::Key::Left
+                            | gtk4::gdk::Key::Right
+                            | gtk4::gdk::Key::Up
+                            | gtk4::gdk::Key::Down
+                            | gtk4::gdk::Key::Home
+                            | gtk4::gdk::Key::End
+                            | gtk4::gdk::Key::Page_Up
+                            | gtk4::gdk::Key::Page_Down
+                            | gtk4::gdk::Key::Escape
+                            | gtk4::gdk::Key::Tab
+                            | gtk4::gdk::Key::ISO_Left_Tab
+                            | gtk4::gdk::Key::Shift_L
+                            | gtk4::gdk::Key::Shift_R
+                            | gtk4::gdk::Key::Control_L
+                            | gtk4::gdk::Key::Control_R
+                            | gtk4::gdk::Key::Alt_L
+                            | gtk4::gdk::Key::Alt_R
+                            | gtk4::gdk::Key::Meta_L
+                            | gtk4::gdk::Key::Meta_R
+                    );
+                    let alt = mods.contains(gtk4::gdk::ModifierType::ALT_MASK);
+                    let is_paste = ctrl
+                        && key
+                            .name()
+                            .as_deref()
+                            .map(|n| n.eq_ignore_ascii_case("v"))
+                            .unwrap_or(false);
+                    if is_paste || (!is_nav && !ctrl && !alt) {
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                }
+            }
             if ctrl && !shift && key.name().as_deref().map(|n| n.eq_ignore_ascii_case("z")).unwrap_or(false) {
                 undo_fn();
                 return gtk4::glib::Propagation::Stop;
@@ -972,6 +1099,100 @@ pub fn build_editor_view(
     toolbar_slot.append(&btn_alpha);
     toolbar_slot.append(&btn_alpha_upper);
     toolbar_slot.append(&btn_check);
+    toolbar_slot.append(&make_sep());
+
+    // Block controls: Heading dropdown (Normal, H1, H2, H3) with hover preview, Quote, Code, Divider.
+    {
+        let heading_pop = gtk4::Popover::new();
+        let heading_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+
+        let saved_heading: Rc<RefCell<Option<&'static str>>> = Rc::new(RefCell::new(None));
+        let heading_committed = Rc::new(RefCell::new(false));
+
+        {
+            let buf_show = buffer.clone();
+            let saved_show = Rc::clone(&saved_heading);
+            let comm_show = Rc::clone(&heading_committed);
+            heading_pop.connect_show(move |_| {
+                *saved_show.borrow_mut() = buffer_adapter::current_heading_tag(&buf_show);
+                *comm_show.borrow_mut() = false;
+            });
+        }
+        {
+            let buf_close = buffer.clone();
+            let saved_close = Rc::clone(&saved_heading);
+            let comm_close = Rc::clone(&heading_committed);
+            heading_pop.connect_closed(move |_| {
+                if !*comm_close.borrow() {
+                    buffer_adapter::set_heading_tag(&buf_close, *saved_close.borrow());
+                }
+            });
+        }
+
+        for (label_key, tag_opt) in [
+            ("toolbar.normal", None),
+            ("toolbar.h3", Some("block:h3")),
+            ("toolbar.h2", Some("block:h2")),
+            ("toolbar.h1", Some("block:h1")),
+        ] {
+            let item = gtk4::Button::builder()
+                .label(i18n.t(label_key))
+                .css_classes(["flat"])
+                .halign(gtk4::Align::Fill)
+                .build();
+
+            let motion = gtk4::EventControllerMotion::new();
+            let buf_m = buffer.clone();
+            motion.connect_enter(move |_, _, _| {
+                buffer_adapter::set_heading_tag(&buf_m, tag_opt);
+            });
+            item.add_controller(motion);
+
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let pop = heading_pop.clone();
+            let rec = Rc::clone(&record_snapshot);
+            let comm = Rc::clone(&heading_committed);
+            item.connect_clicked(move |_| {
+                *comm.borrow_mut() = true;
+                buffer_adapter::set_heading_tag(&buf, tag_opt);
+                rec();
+                pop.popdown();
+                tv.grab_focus();
+            });
+            heading_box.append(&item);
+        }
+
+        heading_pop.set_child(Some(&heading_box));
+        let btn_heading = gtk4::MenuButton::builder()
+            .label("T")
+            .tooltip_text(i18n.t("toolbar.heading"))
+            .css_classes(["flat", "circular"])
+            .popover(&heading_pop)
+            .build();
+        toolbar_slot.append(&btn_heading);
+    }
+
+    let btn_divider = make_tb_btn("list-remove-symbolic", "toolbar.divider");
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        let rec = Rc::clone(&record_snapshot);
+        btn_divider.connect_clicked(move |_| {
+            buffer_adapter::insert_divider(&buf);
+            rec();
+            tv.grab_focus();
+        });
+    }
+    toolbar_slot.append(&btn_divider);
+
 
     editor_topbar.append(&toolbar_slot);
     top_bars_size_group.add_widget(&editor_topbar);
@@ -1225,6 +1446,25 @@ pub fn build_editor_view(
             rf(false);
         });
     }
+    {
+        let flag_al = Rc::clone(&is_restoring_history);
+        let buf_al = buffer.clone();
+        buffer.connect_changed(move |_| {
+            if *flag_al.borrow() {
+                return;
+            }
+            let buf_c = buf_al.clone();
+            let flag_c = Rc::clone(&flag_al);
+            gtk4::glib::idle_add_local_once(move || {
+                if *flag_c.borrow() {
+                    return;
+                }
+                *flag_c.borrow_mut() = true;
+                buffer_adapter::autolink_buffer(&buf_c);
+                *flag_c.borrow_mut() = false;
+            });
+        });
+    }
 
     let zoom_pct = Rc::new(RefCell::new(150.0f64));
     let zoom_css = gtk4::CssProvider::new();
@@ -1375,6 +1615,8 @@ pub fn build_editor_view(
         &gtk4::ScrolledWindow::builder()
             .child(&page_frame)
             .vexpand(true)
+            .overlay_scrolling(false)
+            .vscrollbar_policy(gtk4::PolicyType::Always)
             .build(),
     );
     editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
