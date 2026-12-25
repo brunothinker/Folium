@@ -224,32 +224,6 @@ pub fn autolink_buffer(buffer: &TextBuffer) {
     }
 }
 
-/// Toggles a block tag (`block:h1`, `block:h2`, `block:h3`, `block:quote`, `block:code`)
-/// on the selected lines or the cursor line.
-#[allow(dead_code)]
-pub fn toggle_block_tag(buffer: &TextBuffer, tag_name: &str) {
-    let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {
-        let iter = buffer.iter_at_offset(buffer.cursor_position());
-        (iter, iter)
-    });
-    start.set_line_offset(0);
-    if !end.ends_line() {
-        end.forward_to_line_end();
-    }
-
-    let Some(target_tag) = buffer.tag_table().lookup(tag_name) else {
-        return;
-    };
-    let already_active = start.has_tag(&target_tag);
-
-    buffer.begin_user_action();
-    remove_tags_with_prefix(buffer, &start, &end, "block:");
-    if !already_active {
-        buffer.apply_tag(&target_tag, &start, &end);
-    }
-    buffer.end_user_action();
-}
-
 /// Sets the exact `block:*` tag (or clears all `block:h*` when `None`) on the active line/selection.
 pub fn set_heading_tag(buffer: &TextBuffer, tag_name: Option<&str>) {
     let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {

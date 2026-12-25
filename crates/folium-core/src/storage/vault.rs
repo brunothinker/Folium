@@ -211,7 +211,12 @@ impl Vault {
         }
 
         let mut note: Note = read_json(&trash_path)?;
-        note.folder_id = None;
+        if let Some(ref fid) = note.folder_id {
+            let active_folders = self.load_folders()?;
+            if !active_folders.iter().any(|f| &f.id == fid) {
+                note.folder_id = None;
+            }
+        }
         note.deleted_at = None;
         note.updated_at = now_unix;
 

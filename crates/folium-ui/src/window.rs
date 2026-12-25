@@ -438,13 +438,35 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     let nid = note.id.clone();
                     let st_c = Rc::clone(&state);
                     let rf_c = Rc::clone(&refresh_self);
+                    let win_c = window.clone();
+                    let i18n_c = Rc::clone(&i18n);
                     del_perm_btn.connect_clicked(move |_| {
-                        if let Some(ref vault) = st_c.borrow().vault {
-                            let _ = vault.delete_trashed_note(&nid);
-                        }
-                        if let Some(ref f) = *rf_c.borrow() {
-                            f();
-                        }
+                        let dlg = adw::MessageDialog::builder()
+                            .transient_for(&win_c)
+                            .modal(true)
+                            .heading(i18n_c.t("trash.confirm_delete_note_heading"))
+                            .body(i18n_c.t("trash.confirm_delete_note_body"))
+                            .build();
+                        dlg.add_response("cancel", i18n_c.t("trash.cancel"));
+                        dlg.add_response("delete", i18n_c.t("trash.confirm_delete_action"));
+                        dlg.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+                        dlg.set_default_response(Some("cancel"));
+                        dlg.set_close_response("cancel");
+
+                        let nid = nid.clone();
+                        let st_c = Rc::clone(&st_c);
+                        let rf_c = Rc::clone(&rf_c);
+                        dlg.connect_response(None, move |_, resp| {
+                            if resp == "delete" {
+                                if let Some(ref vault) = st_c.borrow().vault {
+                                    let _ = vault.delete_trashed_note(&nid);
+                                }
+                                if let Some(ref f) = *rf_c.borrow() {
+                                    f();
+                                }
+                            }
+                        });
+                        dlg.present();
                     });
                 }
 
@@ -515,13 +537,35 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         let fid = folder.id.clone();
                         let st_c = Rc::clone(&state);
                         let rf_c = Rc::clone(&refresh_self);
+                        let win_c = window.clone();
+                        let i18n_c = Rc::clone(&i18n);
                         del_f_btn.connect_clicked(move |_| {
-                            if let Some(ref vault) = st_c.borrow().vault {
-                                let _ = vault.delete_trashed_folder(&fid);
-                            }
-                            if let Some(ref f) = *rf_c.borrow() {
-                                f();
-                            }
+                            let dlg = adw::MessageDialog::builder()
+                                .transient_for(&win_c)
+                                .modal(true)
+                                .heading(i18n_c.t("trash.confirm_delete_folder_heading"))
+                                .body(i18n_c.t("trash.confirm_delete_folder_body"))
+                                .build();
+                            dlg.add_response("cancel", i18n_c.t("trash.cancel"));
+                            dlg.add_response("delete", i18n_c.t("trash.confirm_delete_action"));
+                            dlg.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+                            dlg.set_default_response(Some("cancel"));
+                            dlg.set_close_response("cancel");
+
+                            let fid = fid.clone();
+                            let st_c = Rc::clone(&st_c);
+                            let rf_c = Rc::clone(&rf_c);
+                            dlg.connect_response(None, move |_, resp| {
+                                if resp == "delete" {
+                                    if let Some(ref vault) = st_c.borrow().vault {
+                                        let _ = vault.delete_trashed_folder(&fid);
+                                    }
+                                    if let Some(ref f) = *rf_c.borrow() {
+                                        f();
+                                    }
+                                }
+                            });
+                            dlg.present();
                         });
                     }
 
@@ -905,16 +949,37 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     {
         let st_c = Rc::clone(&state);
         let rf_c = Rc::clone(&refresh_lists_impl);
+        let win_c = window.clone();
+        let i18n_c = Rc::clone(&i18n);
         trash_view.empty_btn.connect_clicked(move |_| {
-            if let Some(ref vault) = st_c.borrow().vault {
-                if let Ok(items) = vault.list_trashed_notes() {
-                    for n in items {
-                        let _ = vault.delete_trashed_note(&n.id);
+            let dlg = adw::MessageDialog::builder()
+                .transient_for(&win_c)
+                .modal(true)
+                .heading(i18n_c.t("trash.confirm_empty_heading"))
+                .body(i18n_c.t("trash.confirm_empty_body"))
+                .build();
+            dlg.add_response("cancel", i18n_c.t("trash.cancel"));
+            dlg.add_response("empty", i18n_c.t("trash.confirm_empty_action"));
+            dlg.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
+            dlg.set_default_response(Some("cancel"));
+            dlg.set_close_response("cancel");
+
+            let st_c = Rc::clone(&st_c);
+            let rf_c = Rc::clone(&rf_c);
+            dlg.connect_response(None, move |_, resp| {
+                if resp == "empty" {
+                    if let Some(ref vault) = st_c.borrow().vault {
+                        if let Ok(items) = vault.list_trashed_notes() {
+                            for n in items {
+                                let _ = vault.delete_trashed_note(&n.id);
+                            }
+                        }
+                        let _ = vault.clear_trashed_folders();
                     }
+                    rf_c();
                 }
-                let _ = vault.clear_trashed_folders();
-            }
-            rf_c();
+            });
+            dlg.present();
         });
     }
     {

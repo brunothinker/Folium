@@ -208,10 +208,18 @@ fn restore_single_note_moves_to_root_and_missing_ids_error() {
     note.folder_id = Some(folder.id.clone());
     vault.save_note(&note).expect("failed to save note");
 
+    // Folder still exists: restore_note preserves folder_id.
     vault.trash_note(&note.id, 1_700_000_020).unwrap();
     let restored = vault.restore_note(&note.id, 1_700_000_030).unwrap();
-    assert_eq!(restored.folder_id, None);
+    assert_eq!(restored.folder_id.as_deref(), Some(folder.id.as_str()));
     assert_eq!(restored.deleted_at, None);
+
+    // Folder was deleted: restore_note falls back to root (None).
+    vault.trash_note(&note.id, 1_700_000_035).unwrap();
+    vault.delete_folder(&folder.id, 1_700_000_040).unwrap();
+    let restored_root = vault.restore_note(&note.id, 1_700_000_045).unwrap();
+    assert_eq!(restored_root.folder_id, None);
+    assert_eq!(restored_root.deleted_at, None);
 
     assert!(matches!(
         vault.load_note("missing-id"),
