@@ -12,7 +12,7 @@ const APP_ID: &str = "io.github.brunothinker.Folium";
 
 fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() {
-        /// SAFETY: set at the start of main, before any other threads exist.
+        // SAFETY: set at the start of main, before any other threads exist.
         unsafe {
             std::env::set_var("GSK_RENDERER", "gl")
         };

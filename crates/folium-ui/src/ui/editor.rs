@@ -249,13 +249,6 @@ pub fn build_editor_view(
     };
 
     {
-        let rec = Rc::clone(&record_snapshot);
-        buffer.connect_changed(move |_| {
-            rec();
-        });
-    }
-
-    {
         let pending = Rc::new(RefCell::new(false));
         let schedule = {
             let rec = Rc::clone(&record_snapshot);
@@ -274,6 +267,9 @@ pub fn build_editor_view(
                 });
             })
         };
+        // Deferred so a multi-step edit becomes a single undo entry.
+        let s0 = Rc::clone(&schedule);
+        buffer.connect_changed(move |_| s0());
         let s1 = Rc::clone(&schedule);
         buffer.connect_apply_tag(move |_, _, _, _| s1());
         let s2 = Rc::clone(&schedule);

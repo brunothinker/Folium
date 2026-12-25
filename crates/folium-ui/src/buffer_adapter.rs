@@ -291,6 +291,17 @@ fn any_list_prefix_char_len(text: &str) -> usize {
     total_chars
 }
 
+/// Inserts a list prefix carrying the tags of the text that follows it.
+fn insert_prefix(buffer: &TextBuffer, iter: &mut TextIter, prefix: &str) {
+    let tags = iter.tags();
+    let start_offset = iter.offset();
+    buffer.insert(iter, prefix);
+    let start = buffer.iter_at_offset(start_offset);
+    for tag in tags {
+        buffer.apply_tag(&tag, &start, iter);
+    }
+}
+
 /// Toggles an incremental alphabetical list (`a. ` or `A. `) on selected lines or cursor line.
 pub fn toggle_alpha_list_with_case(buffer: &TextBuffer, uppercase: bool) {
     let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
@@ -367,7 +378,7 @@ pub fn toggle_alpha_list_with_case(buffer: &TextBuffer, uppercase: bool) {
                 buffer.delete(&mut line_start, &mut prefix_end);
             }
             let prefix = format!("{}. ", index_to_alpha(next_idx, uppercase));
-            buffer.insert(&mut line_start, &prefix);
+            insert_prefix(buffer, &mut line_start, &prefix);
             next_idx += 1;
         }
     }
@@ -416,7 +427,7 @@ pub fn toggle_list_prefix(buffer: &TextBuffer, prefix: &str) {
             buffer.delete(&mut line_start, &mut prefix_end);
         }
         if !only_same {
-            buffer.insert(&mut line_start, prefix);
+            insert_prefix(buffer, &mut line_start, prefix);
         }
     }
     buffer.end_user_action();
@@ -559,7 +570,7 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
                 buffer.delete(&mut line_start, &mut prefix_end);
             }
             let prefix = format!("{next_num}. ");
-            buffer.insert(&mut line_start, &prefix);
+            insert_prefix(buffer, &mut line_start, &prefix);
             next_num += 1;
         }
     }
@@ -611,16 +622,16 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                 }
             }
             Block::BulletItem { spans } => {
-                buffer.insert(&mut iter, "• ");
+                insert_marker(buffer, &mut iter, "• ", spans);
                 insert_spans(buffer, &mut iter, spans);
             }
             Block::NumberedItem { spans } => {
-                buffer.insert(&mut iter, &format!("{num_index}. "));
+                insert_marker(buffer, &mut iter, &format!("{num_index}. "), spans);
                 num_index += 1;
                 insert_spans(buffer, &mut iter, spans);
             }
             Block::ChecklistItem { checked, spans } => {
-                buffer.insert(&mut iter, if *checked { "☑ " } else { "☐ " });
+                insert_marker(buffer, &mut iter, if *checked { "☑ " } else { "☐ " }, spans);
                 insert_spans(buffer, &mut iter, spans);
             }
             Block::Quote { spans } => {
@@ -632,6 +643,17 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
             Block::Divider | Block::Image { .. } => {}
         }
     }
+}
+
+/// Inserts a list marker using the style of the item's first text span.
+fn insert_marker(buffer: &TextBuffer, iter: &mut TextIter, marker: &str, spans: &[Span]) {
+    let mut span = spans
+        .iter()
+        .find(|s| !s.text.is_empty())
+        .cloned()
+        .unwrap_or_default();
+    span.text = marker.to_string();
+    insert_spans(buffer, iter, &[span]);
 }
 
 fn insert_spans(buffer: &TextBuffer, iter: &mut TextIter, spans: &[Span]) {
