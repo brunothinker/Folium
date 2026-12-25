@@ -209,7 +209,182 @@ pub fn apply_alignment(buffer: &TextBuffer, align: TextAlign) {
     }
 }
 
-/// Toggles a list prefix on selected lines or the cursor line.
+/// Strips an alphabetical list prefix matching the requested letter case.
+fn strip_alpha_prefix_case(text: &str, uppercase: bool) -> Option<&str> {
+    let dot_pos = text.find(". ")?;
+    let alpha_part = &text[..dot_pos];
+    let valid = !alpha_part.is_empty()
+        && alpha_part.chars().all(|c| {
+            if uppercase {
+                c.is_ascii_uppercase()
+            } else {
+                c.is_ascii_lowercase()
+            }
+        });
+    if valid {
+        Some(&text[dot_pos + 2..])
+    } else {
+        None
+    }
+}
+
+/// Strips any alphabetical list prefix (`a. ` or `A. `).
+fn strip_alpha_prefix(text: &str) -> Option<&str> {
+    strip_alpha_prefix_case(text, false).or_else(|| strip_alpha_prefix_case(text, true))
+}
+
+/// Converts a 1-based index into Excel-style letters (1 -> "a"/"A", 27 -> "aa"/"AA").
+fn index_to_alpha(mut n: usize, uppercase: bool) -> String {
+    let base = if uppercase { b'A' } else { b'a' };
+    if n == 0 {
+        return (base as char).to_string();
+    }
+    let mut chars = Vec::new();
+    while n > 0 {
+        let rem = (n - 1) % 26;
+        chars.push((base + rem as u8) as char);
+        n = (n - 1) / 26;
+    }
+    chars.into_iter().rev().collect()
+}
+
+/// Converts letters of the given case back to a 1-based index ("a"/"A" -> 1, "aa"/"AA" -> 27).
+fn alpha_to_index(s: &str, uppercase: bool) -> Option<usize> {
+    let base = if uppercase { b'A' } else { b'a' };
+    let valid = !s.is_empty()
+        && s.chars().all(|c| {
+            if uppercase {
+                c.is_ascii_uppercase()
+            } else {
+                c.is_ascii_lowercase()
+            }
+        });
+    if !valid {
+        return None;
+    }
+    let mut acc = 0usize;
+    for b in s.bytes() {
+        acc = acc * 26 + (b - base + 1) as usize;
+    }
+    Some(acc)
+}
+
+/// Returns the character length of any leading list/checklist prefix (handles stacked prefixes).
+fn any_list_prefix_char_len(text: &str) -> usize {
+    let mut rest = text;
+    let mut total_chars = 0usize;
+    loop {
+        if let Some(after) = rest
+            .strip_prefix("• ")
+            .or_else(|| rest.strip_prefix("☐ "))
+            .or_else(|| rest.strip_prefix("☑ "))
+        {
+            total_chars += 2;
+            rest = after;
+        } else if let Some(after) = strip_numbered_prefix(rest).or_else(|| strip_alpha_prefix(rest)) {
+            total_chars += rest.chars().count() - after.chars().count();
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    total_chars
+}
+
+/// Toggles an incremental alphabetical list (`a. ` or `A. `) on selected lines or cursor line.
+pub fn toggle_alpha_list_with_case(buffer: &TextBuffer, uppercase: bool) {
+    let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let iter = buffer.iter_at_offset(buffer.cursor_position());
+        (iter, iter)
+    });
+    let start_line = start.line();
+    let end_line = end.line();
+
+    let mut all_alpha = true;
+    for line in start_line..=end_line {
+        let Some(line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        let mut line_end = line_start;
+        if !line_end.ends_line() {
+            line_end.forward_to_line_end();
+        }
+        let line_text = buffer.text(&line_start, &line_end, false);
+        if strip_alpha_prefix_case(&line_text, uppercase).is_none() {
+            all_alpha = false;
+            break;
+        }
+    }
+
+    buffer.begin_user_action();
+    if all_alpha {
+        for line in start_line..=end_line {
+            let Some(mut line_start) = buffer.iter_at_line(line) else {
+                continue;
+            };
+            let mut line_end = line_start;
+            if !line_end.ends_line() {
+                line_end.forward_to_line_end();
+            }
+            let line_text = buffer.text(&line_start, &line_end, false);
+            let existing_len = any_list_prefix_char_len(&line_text);
+            if existing_len > 0 {
+                let mut prefix_end = line_start;
+                prefix_end.forward_chars(existing_len as i32);
+                buffer.delete(&mut line_start, &mut prefix_end);
+            }
+        }
+    } else {
+        let mut next_idx = 1usize;
+        if start_line > 0
+            && let Some(prev_start) = buffer.iter_at_line(start_line - 1)
+        {
+            let mut prev_end = prev_start;
+            if !prev_end.ends_line() {
+                prev_end.forward_to_line_end();
+            }
+            let prev_text = buffer.text(&prev_start, &prev_end, false);
+            if let Some(dot_pos) = prev_text.find(". ")
+                && let Some(n) = alpha_to_index(&prev_text[..dot_pos], uppercase)
+            {
+                next_idx = n + 1;
+            }
+        }
+
+        for line in start_line..=end_line {
+            let Some(mut line_start) = buffer.iter_at_line(line) else {
+                continue;
+            };
+            let mut line_end = line_start;
+            if !line_end.ends_line() {
+                line_end.forward_to_line_end();
+            }
+            let line_text = buffer.text(&line_start, &line_end, false);
+            let existing_len = any_list_prefix_char_len(&line_text);
+            if existing_len > 0 {
+                let mut prefix_end = line_start;
+                prefix_end.forward_chars(existing_len as i32);
+                buffer.delete(&mut line_start, &mut prefix_end);
+            }
+            let prefix = format!("{}. ", index_to_alpha(next_idx, uppercase));
+            buffer.insert(&mut line_start, &prefix);
+            next_idx += 1;
+        }
+    }
+    buffer.end_user_action();
+}
+
+/// Toggles an incremental lowercase alphabetical list (`a. `, `b. `, `c. `).
+pub fn toggle_alpha_list(buffer: &TextBuffer) {
+    toggle_alpha_list_with_case(buffer, false);
+}
+
+/// Toggles an incremental uppercase alphabetical list (`A. `, `B. `, `C. `).
+pub fn toggle_alpha_list_upper(buffer: &TextBuffer) {
+    toggle_alpha_list_with_case(buffer, true);
+}
+
+/// Toggles a list prefix on selected lines or the cursor line, replacing any other list kind.
 pub fn toggle_list_prefix(buffer: &TextBuffer, prefix: &str) {
     let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
         let iter = buffer.iter_at_offset(buffer.cursor_position());
@@ -217,6 +392,8 @@ pub fn toggle_list_prefix(buffer: &TextBuffer, prefix: &str) {
     });
     let start_line = start.line();
     let end_line = end.line();
+
+    let is_checkbox_target = prefix == "☐ " || prefix == "☑ ";
 
     buffer.begin_user_action();
     for line in start_line..=end_line {
@@ -228,11 +405,17 @@ pub fn toggle_list_prefix(buffer: &TextBuffer, prefix: &str) {
             line_end.forward_to_line_end();
         }
         let line_text = buffer.text(&line_start, &line_end, false);
-        if line_text.starts_with(prefix) {
+        let existing_len = any_list_prefix_char_len(&line_text);
+        let already_same = line_text.starts_with(prefix)
+            || (is_checkbox_target && (line_text.starts_with("☐ ") || line_text.starts_with("☑ ")));
+        let only_same = already_same && existing_len == prefix.chars().count();
+
+        if existing_len > 0 {
             let mut prefix_end = line_start;
-            prefix_end.forward_chars(prefix.chars().count() as i32);
+            prefix_end.forward_chars(existing_len as i32);
             buffer.delete(&mut line_start, &mut prefix_end);
-        } else {
+        }
+        if !only_same {
             buffer.insert(&mut line_start, prefix);
         }
     }
@@ -369,10 +552,10 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
             }
             let line_text = buffer.text(&line_start, &line_end, false);
 
-            if let Some(rest) = strip_numbered_prefix(&line_text) {
-                let prefix_len = line_text.chars().count() - rest.chars().count();
+            let existing_len = any_list_prefix_char_len(&line_text);
+            if existing_len > 0 {
                 let mut prefix_end = line_start;
-                prefix_end.forward_chars(prefix_len as i32);
+                prefix_end.forward_chars(existing_len as i32);
                 buffer.delete(&mut line_start, &mut prefix_end);
             }
             let prefix = format!("{next_num}. ");
@@ -610,4 +793,31 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
     }
 
     blocks
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpha_index_roundtrip() {
+        assert_eq!(index_to_alpha(1, false), "a");
+        assert_eq!(index_to_alpha(26, false), "z");
+        assert_eq!(index_to_alpha(27, false), "aa");
+        assert_eq!(index_to_alpha(1, true), "A");
+        assert_eq!(index_to_alpha(27, true), "AA");
+
+        assert_eq!(alpha_to_index("a", false), Some(1));
+        assert_eq!(alpha_to_index("aa", false), Some(27));
+        assert_eq!(alpha_to_index("B", true), Some(2));
+        assert_eq!(alpha_to_index("a", true), None);
+    }
+
+    #[test]
+    fn any_list_prefix_strips_stacked_prefixes() {
+        assert_eq!(any_list_prefix_char_len("• 1. ☐ Item"), 7);
+        assert_eq!(any_list_prefix_char_len("a. B. ☑ Done"), 8);
+        assert_eq!(any_list_prefix_char_len("Plain text"), 0);
+    }
 }

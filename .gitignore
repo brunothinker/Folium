@@ -28,3 +28,6 @@
 # OS
 .DS_Store
 Thumbs.db
+
+diff.txt
+repomix-output.*

@@ -254,6 +254,7 @@ pub fn build_editor_view(
             rec();
         });
     }
+
     {
         let pending = Rc::new(RefCell::new(false));
         let schedule = {
@@ -343,12 +344,39 @@ pub fn build_editor_view(
             format!("{val:.1}")
         }
     };
-    let current_font_size = Rc::new(RefCell::new(14.0f64));
+    let current_font_size = Rc::new(RefCell::new(12.0f64));
+    {
+        let sz = Rc::clone(&current_font_size);
+        let flag = Rc::clone(&is_restoring_history);
+        buffer.connect_insert_text(move |buf, loc, text| {
+            if *flag.borrow() || text.is_empty() {
+                return;
+            }
+            let pts = *sz.borrow();
+            let start_off = loc.offset();
+            let char_len = text.chars().count() as i32;
+            let buf_c = buf.clone();
+            let flag_c = Rc::clone(&flag);
+            gtk4::glib::idle_add_local_once(move || {
+                if *flag_c.borrow() {
+                    return;
+                }
+                let max_off = buf_c.end_iter().offset();
+                let s_off = start_off.clamp(0, max_off);
+                let e_off = (start_off + char_len).clamp(0, max_off);
+                if e_off > s_off {
+                    let start = buf_c.iter_at_offset(s_off);
+                    let end = buf_c.iter_at_offset(e_off);
+                    buffer_adapter::apply_font_size_range(&buf_c, &start, &end, pts);
+                }
+            });
+        });
+    }
     let btn_font_dec = make_tb_btn("value-decrease-symbolic", "toolbar.font_dec");
     let btn_font_inc = make_tb_btn("value-increase-symbolic", "toolbar.font_inc");
 
     let font_size_label = gtk4::Label::builder()
-        .label("14")
+        .label("12")
         .width_chars(3)
         .css_classes(["numeric"])
         .build();
@@ -369,7 +397,7 @@ pub fn build_editor_view(
         .margin_end(16)
         .build();
 
-    let original_font_size = Rc::new(RefCell::new(14.0f64));
+    let original_font_size = Rc::new(RefCell::new(12.0f64));
     let committed_size = Rc::new(RefCell::new(false));
     {
         let sz = Rc::clone(&current_font_size);
@@ -842,8 +870,36 @@ pub fn build_editor_view(
             tv.grab_focus();
         });
     }
+    let btn_alpha = gtk4::Button::builder()
+        .label("a.")
+        .tooltip_text(i18n.t("toolbar.list_alpha"))
+        .css_classes(["flat", "circular", "numeric"])
+        .build();
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_alpha.connect_clicked(move |_| {
+            buffer_adapter::toggle_alpha_list(&buf);
+            tv.grab_focus();
+        });
+    }
+    let btn_alpha_upper = gtk4::Button::builder()
+        .label("A.")
+        .tooltip_text(i18n.t("toolbar.list_alpha_upper"))
+        .css_classes(["flat", "circular", "numeric"])
+        .build();
+    {
+        let buf = buffer.clone();
+        let tv = text_view.clone();
+        btn_alpha_upper.connect_clicked(move |_| {
+            buffer_adapter::toggle_alpha_list_upper(&buf);
+            tv.grab_focus();
+        });
+    }
     toolbar_slot.append(&btn_bullet);
     toolbar_slot.append(&btn_numbered);
+    toolbar_slot.append(&btn_alpha);
+    toolbar_slot.append(&btn_alpha_upper);
     toolbar_slot.append(&btn_check);
 
     editor_topbar.append(&toolbar_slot);

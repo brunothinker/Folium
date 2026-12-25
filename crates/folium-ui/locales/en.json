@@ -57,6 +57,8 @@
   "toolbar.align_right": "Align right",
   "toolbar.align_justify": "Justify",
   "toolbar.list_bullet": "Bullet list",
+  "toolbar.list_alpha_upper": "Uppercase alphabetical list",
+  "toolbar.list_alpha": "Alphabetical list",
   "toolbar.list_numbered": "Numbered list",
   "toolbar.list_check": "Checklist",
   "settings.autosave_title": "Auto-save",
