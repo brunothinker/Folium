@@ -14,7 +14,7 @@ fn main() {
     if std::env::var_os("GSK_RENDERER").is_none() {
         // SAFETY: set at the start of main, before any other threads exist.
         unsafe {
-            std::env::set_var("GSK_RENDERER", "gl")
+            std::env::set_var("GSK_RENDERER", "cairo")
         };
     }
     let app = adw::Application::builder().application_id(APP_ID).build();
