@@ -1413,7 +1413,13 @@ pub fn populate_tree_level(
         let pop_info = ctx_popover.clone();
         ctx_info_btn.connect_clicked(move |_| {
             pop_info.popdown();
-            show_note_info_dialog(&window_info, &info_note, &info_folders, &state_info);
+            let fresh_note = state_info
+                .borrow()
+                .vault
+                .as_ref()
+                .and_then(|v| v.load_note(&info_note.id).ok())
+                .unwrap_or_else(|| info_note.clone());
+            show_note_info_dialog(&window_info, &fresh_note, &info_folders, &state_info);
         });
 
         let del_note_id = note.id.clone();
