@@ -238,13 +238,12 @@ fn restore_single_note_moves_to_root_and_missing_ids_error() {
 
 #[test]
 fn config_clamps_autosave_delay_and_saves_sort_order() {
-    use folium_core::{AppConfig, AutoSaveMode, SortOrder};
+    use folium_core::{AppConfig, SortOrder};
 
     let dir = temp_vault_dir();
     let cfg_path = dir.join("config.json");
 
     let mut cfg = AppConfig::load_from(&cfg_path).unwrap();
-    cfg.set_auto_save(AutoSaveMode::OnType, &cfg_path).unwrap();
     cfg.set_auto_save_delay_ms(50, &cfg_path).unwrap();
     assert_eq!(cfg.auto_save_delay_ms, 200);
 
@@ -254,7 +253,6 @@ fn config_clamps_autosave_delay_and_saves_sort_order() {
     cfg.set_sort_order(SortOrder::NameAsc, &cfg_path).unwrap();
 
     let reloaded = AppConfig::load_from(&cfg_path).unwrap();
-    assert_eq!(reloaded.auto_save, AutoSaveMode::OnType);
     assert_eq!(reloaded.auto_save_delay_ms, 30_000);
     assert_eq!(reloaded.sort_order, SortOrder::NameAsc);
 

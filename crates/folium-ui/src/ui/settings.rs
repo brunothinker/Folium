@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use folium_core::{AutoSaveMode, SidebarSize, ThemeMode};
+use folium_core::{SidebarSize, ThemeMode};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -84,78 +84,9 @@ pub fn build_settings_view(
         .description(i18n.t("settings.autosave_desc"))
         .build();
 
-    let make_autosave_row = |title: &str, subtitle: &str, chk: &gtk4::CheckButton| {
-        let row = adw::ActionRow::builder()
-            .title(title)
-            .subtitle(subtitle)
-            .activatable_widget(chk)
-            .build();
-        row.add_prefix(chk);
-        row
-    };
-
-    autosave_group.add(&make_autosave_row(
-        i18n.t("settings.autosave_off"),
-        i18n.t("settings.autosave_off_desc"),
-        &editor.cfg_chk_off,
-    ));
-    autosave_group.add(&make_autosave_row(
-        i18n.t("settings.autosave_on_close"),
-        i18n.t("settings.autosave_on_close_desc"),
-        &editor.cfg_chk_on_close,
-    ));
-    autosave_group.add(&make_autosave_row(
-        i18n.t("settings.autosave_on_type"),
-        i18n.t("settings.autosave_on_type_desc"),
-        &editor.cfg_chk_on_type,
-    ));
     autosave_group.add(&editor.delay_row);
     general_page.add(&autosave_group);
 
-    let syncing_cfg = Rc::new(RefCell::new(false));
-    let bind_cfg_autosave =
-        |chk: &gtk4::CheckButton, pop_chk: &gtk4::CheckButton, mode: AutoSaveMode| {
-            let asm = Rc::clone(&editor.auto_save_mode);
-            let st = Rc::clone(state);
-            let m = pop_chk.clone();
-            let sync = Rc::clone(&syncing_cfg);
-            chk.connect_toggled(move |b| {
-                if !b.is_active() || *sync.borrow() {
-                    return;
-                }
-                *sync.borrow_mut() = true;
-                *asm.borrow_mut() = mode;
-                if !m.is_active() {
-                    m.set_active(true);
-                }
-                {
-                    let mut s = st.borrow_mut();
-                    let cfg_path = s.config_path.clone();
-                    if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
-                        eprintln!("Failed to save auto-save setting: {err}");
-                    }
-                }
-                *sync.borrow_mut() = false;
-            });
-        };
-    bind_cfg_autosave(&editor.cfg_chk_off, &editor.pop_chk_off, AutoSaveMode::Off);
-    bind_cfg_autosave(
-        &editor.cfg_chk_on_close,
-        &editor.pop_chk_on_close,
-        AutoSaveMode::OnClose,
-    );
-    bind_cfg_autosave(
-        &editor.cfg_chk_on_type,
-        &editor.pop_chk_on_type,
-        AutoSaveMode::OnType,
-    );
-
-    {
-        let d_row = editor.delay_row.clone();
-        editor.cfg_chk_on_type.connect_toggled(move |b| {
-            d_row.set_sensitive(b.is_active());
-        });
-    }
     {
         let delay_mem = Rc::clone(&editor.auto_save_delay_ms);
         let st = Rc::clone(state);

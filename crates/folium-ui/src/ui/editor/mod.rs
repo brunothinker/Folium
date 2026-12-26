@@ -2,7 +2,7 @@ type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use folium_core::{AutoSaveMode, Block, TextAlign};
+use folium_core::{Block, TextAlign};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -25,14 +25,7 @@ pub struct EditorView {
     pub title_entry: gtk4::Entry,
     pub buffer: gtk4::TextBuffer,
     pub save_btn: gtk4::Button,
-    pub auto_save_mode: Rc<RefCell<AutoSaveMode>>,
     pub auto_save_delay_ms: Rc<RefCell<u64>>,
-    pub cfg_chk_off: gtk4::CheckButton,
-    pub cfg_chk_on_close: gtk4::CheckButton,
-    pub cfg_chk_on_type: gtk4::CheckButton,
-    pub pop_chk_off: gtk4::CheckButton,
-    pub pop_chk_on_close: gtk4::CheckButton,
-    pub pop_chk_on_type: gtk4::CheckButton,
     pub delay_spin: gtk4::SpinButton,
     pub delay_row: adw::ActionRow,
     pub status_bar: gtk4::CenterBox,
@@ -1366,117 +1359,18 @@ pub fn build_editor_view(
         .css_classes(["suggested-action"])
         .build();
 
-    let (init_mode, init_delay) = {
-        let st = state.borrow();
-        (
-            st.config.auto_save,
-            st.config.auto_save_delay_ms.clamp(200, 30_000),
-        )
-    };
-    let auto_save_mode = Rc::new(RefCell::new(init_mode));
+    let init_delay = state.borrow().config.auto_save_delay_ms.clamp(200, 30_000);
     let auto_save_delay_ms = Rc::new(RefCell::new(init_delay));
     let auto_save_source: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
 
-    let save_opts_pop = gtk4::Popover::new();
-    let save_opts_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(6)
-        .margin_top(10)
-        .margin_bottom(10)
-        .margin_start(12)
-        .margin_end(12)
-        .build();
-
-    save_opts_box.append(
-        &gtk4::Label::builder()
-            .label(i18n.t("editor.autosave_heading"))
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .build(),
-    );
-
-    let chk_off = gtk4::CheckButton::with_label(i18n.t("editor.autosave_off"));
-    let chk_on_close = gtk4::CheckButton::with_label(i18n.t("editor.autosave_on_close"));
-    chk_on_close.set_group(Some(&chk_off));
-    let chk_on_type = gtk4::CheckButton::with_label(i18n.t("editor.autosave_on_type"));
-    chk_on_type.set_group(Some(&chk_off));
-
-    match init_mode {
-        AutoSaveMode::Off => chk_off.set_active(true),
-        AutoSaveMode::OnClose => chk_on_close.set_active(true),
-        AutoSaveMode::OnType => chk_on_type.set_active(true),
-    }
-
-    let cfg_chk_off = gtk4::CheckButton::new();
-    let cfg_chk_on_close = gtk4::CheckButton::new();
-    cfg_chk_on_close.set_group(Some(&cfg_chk_off));
-    let cfg_chk_on_type = gtk4::CheckButton::new();
-    cfg_chk_on_type.set_group(Some(&cfg_chk_off));
-
-    match init_mode {
-        AutoSaveMode::Off => cfg_chk_off.set_active(true),
-        AutoSaveMode::OnClose => cfg_chk_on_close.set_active(true),
-        AutoSaveMode::OnType => cfg_chk_on_type.set_active(true),
-    }
-
-    let syncing_autosave = Rc::new(RefCell::new(false));
-    let bind_autosave_radio =
-        |chk: &gtk4::CheckButton, mirror: &gtk4::CheckButton, mode: AutoSaveMode| {
-            let asm = Rc::clone(&auto_save_mode);
-            let st = Rc::clone(state);
-            let pop = save_opts_pop.clone();
-            let m = mirror.clone();
-            let sync = Rc::clone(&syncing_autosave);
-            chk.connect_toggled(move |b| {
-                if !b.is_active() || *sync.borrow() {
-                    return;
-                }
-                *sync.borrow_mut() = true;
-                *asm.borrow_mut() = mode;
-                if !m.is_active() {
-                    m.set_active(true);
-                }
-                {
-                    let mut s = st.borrow_mut();
-                    let cfg_path = s.config_path.clone();
-                    if let Err(err) = s.config.set_auto_save(mode, &cfg_path) {
-                        eprintln!("Failed to save auto-save setting: {err}");
-                    }
-                }
-                *sync.borrow_mut() = false;
-                let p = pop.clone();
-                gtk4::glib::idle_add_local_once(move || p.popdown());
-            });
-        };
-    bind_autosave_radio(&chk_off, &cfg_chk_off, AutoSaveMode::Off);
-    bind_autosave_radio(&chk_on_close, &cfg_chk_on_close, AutoSaveMode::OnClose);
-    bind_autosave_radio(&chk_on_type, &cfg_chk_on_type, AutoSaveMode::OnType);
-
-    save_opts_box.append(&chk_off);
-    save_opts_box.append(&chk_on_close);
-    save_opts_box.append(&chk_on_type);
-    save_opts_pop.set_child(Some(&save_opts_box));
-
-    let save_split = adw::SplitButton::builder()
-        .label(i18n.t("editor.save"))
-        .popover(&save_opts_pop)
-        .css_classes(["suggested-action"])
-        .build();
+    // Debounced auto-save is always enabled while typing.
     {
-        let sb = save_btn.clone();
-        save_split.connect_clicked(move |_| {
-            sb.emit_clicked();
-        });
-    }
-
-    {
-        let asm = Rc::clone(&auto_save_mode);
         let delay = Rc::clone(&auto_save_delay_ms);
         let src = Rc::clone(&auto_save_source);
         let sb = save_btn.clone();
         let flag_as = Rc::clone(&is_restoring_history);
         buffer.connect_changed(move |_| {
-            if *flag_as.borrow() || *asm.borrow() != AutoSaveMode::OnType {
+            if *flag_as.borrow() {
                 return;
             }
             if let Some(id) = src.borrow_mut().take() {
@@ -1496,18 +1390,18 @@ pub fn build_editor_view(
         });
     }
 
+    // Flush pending changes unconditionally when closing the window.
     {
-        let asm = Rc::clone(&auto_save_mode);
+        let src = Rc::clone(&auto_save_source);
         let sb = save_btn.clone();
         window.connect_close_request(move |_| {
-            if *asm.borrow() == AutoSaveMode::OnClose {
-                sb.emit_clicked();
+            if let Some(id) = src.borrow_mut().take() {
+                id.remove();
             }
+            sb.emit_clicked();
             gtk4::glib::Propagation::Proceed
         });
     }
-
-    header.pack_end(&save_split);
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&editor_box));
 
@@ -1525,21 +1419,14 @@ pub fn build_editor_view(
         .subtitle(i18n.t("settings.autosave_delay_subtitle"))
         .build();
     delay_row.add_suffix(&delay_spin);
-    delay_row.set_sensitive(init_mode == AutoSaveMode::OnType);
+    delay_row.set_sensitive(true);
 
     EditorView {
         toolbar,
         title_entry,
         buffer,
         save_btn,
-        auto_save_mode,
         auto_save_delay_ms,
-        cfg_chk_off,
-        cfg_chk_on_close,
-        cfg_chk_on_type,
-        pop_chk_off: chk_off,
-        pop_chk_on_close: chk_on_close,
-        pop_chk_on_type: chk_on_type,
         delay_spin,
         delay_row,
         status_bar,

@@ -181,19 +181,6 @@ impl Default for ShortcutsConfig {
     }
 }
 
-/// Auto-save behavior for notes in the editor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum AutoSaveMode {
-    /// Only save when the user explicitly clicks Save or presses Ctrl+S.
-    #[default]
-    Off,
-    /// Save automatically when closing the window.
-    OnClose,
-    /// Save automatically while typing (debounced).
-    OnType,
-}
-
 /// Persistent application configuration stored under the XDG config directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -211,10 +198,6 @@ pub struct AppConfig {
     /// User-configurable keyboard shortcuts.
     #[serde(default)]
     pub shortcuts: ShortcutsConfig,
-
-    /// Auto-save mode for the note editor.
-    #[serde(default)]
-    pub auto_save: AutoSaveMode,
 
     /// Delay in milliseconds before auto-saving while typing (default: 1000ms = 1s).
     #[serde(default = "default_auto_save_delay_ms")]
@@ -238,7 +221,6 @@ impl Default for AppConfig {
             theme: ThemeMode::default(),
             language: default_language(),
             shortcuts: ShortcutsConfig::default(),
-            auto_save: AutoSaveMode::default(),
             auto_save_delay_ms: default_auto_save_delay_ms(),
             sort_order: SortOrder::default(),
             sidebar_size: SidebarSize::default(),
@@ -300,16 +282,6 @@ impl AppConfig {
         config_path: &Path,
     ) -> Result<(), FoliumError> {
         self.shortcuts = shortcuts;
-        self.save_to(config_path)
-    }
-
-    /// Updates auto-save mode and persists the config.
-    pub fn set_auto_save(
-        &mut self,
-        mode: AutoSaveMode,
-        config_path: &Path,
-    ) -> Result<(), FoliumError> {
-        self.auto_save = mode;
         self.save_to(config_path)
     }
 
