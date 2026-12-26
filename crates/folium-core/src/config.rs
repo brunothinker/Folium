@@ -63,6 +63,38 @@ fn default_shortcut_zoom_out() -> String {
     "Ctrl+-".to_string()
 }
 
+fn default_shortcut_zoom_reset() -> String {
+    "Ctrl+0".to_string()
+}
+
+fn default_shortcut_find_in_note() -> String {
+    "Ctrl+F".to_string()
+}
+
+fn default_shortcut_bold() -> String {
+    "Ctrl+B".to_string()
+}
+
+fn default_shortcut_italic() -> String {
+    "Ctrl+I".to_string()
+}
+
+fn default_shortcut_underline() -> String {
+    "Ctrl+U".to_string()
+}
+
+fn default_shortcut_strikethrough() -> String {
+    "Ctrl+T".to_string()
+}
+
+fn default_shortcut_undo() -> String {
+    "Ctrl+Z".to_string()
+}
+
+fn default_shortcut_redo() -> String {
+    "Ctrl+Y".to_string()
+}
+
 /// Customizable keyboard shortcuts stored in `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutsConfig {
@@ -86,6 +118,30 @@ pub struct ShortcutsConfig {
 
     #[serde(default = "default_shortcut_zoom_out")]
     pub zoom_out: String,
+
+    #[serde(default = "default_shortcut_zoom_reset")]
+    pub zoom_reset: String,
+
+    #[serde(default = "default_shortcut_find_in_note")]
+    pub find_in_note: String,
+
+    #[serde(default = "default_shortcut_bold")]
+    pub bold: String,
+
+    #[serde(default = "default_shortcut_italic")]
+    pub italic: String,
+
+    #[serde(default = "default_shortcut_underline")]
+    pub underline: String,
+
+    #[serde(default = "default_shortcut_strikethrough")]
+    pub strikethrough: String,
+
+    #[serde(default = "default_shortcut_undo")]
+    pub undo: String,
+
+    #[serde(default = "default_shortcut_redo")]
+    pub redo: String,
 }
 
 impl Default for ShortcutsConfig {
@@ -98,6 +154,14 @@ impl Default for ShortcutsConfig {
             new_folder: default_shortcut_new_folder(),
             zoom_in: default_shortcut_zoom_in(),
             zoom_out: default_shortcut_zoom_out(),
+            zoom_reset: default_shortcut_zoom_reset(),
+            find_in_note: default_shortcut_find_in_note(),
+            bold: default_shortcut_bold(),
+            italic: default_shortcut_italic(),
+            underline: default_shortcut_underline(),
+            strikethrough: default_shortcut_strikethrough(),
+            undo: default_shortcut_undo(),
+            redo: default_shortcut_redo(),
         }
     }
 }

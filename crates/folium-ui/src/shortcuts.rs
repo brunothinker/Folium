@@ -80,3 +80,81 @@ pub fn key_matches_shortcut(key: gdk::Key, mods: gdk::ModifierType, shortcut: &s
         || (key_part.eq_ignore_ascii_case("delete") && name.eq_ignore_ascii_case("Delete"))
         || (key_part.eq_ignore_ascii_case("del") && name.eq_ignore_ascii_case("Delete"))
 }
+
+
+/// Normalizes a shortcut expression for duplicate/conflict comparison.
+pub fn normalize_shortcut(shortcut: &str) -> String {
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut key_part = String::new();
+
+    for part in shortcut.split('+') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        match p.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "shift" => shift = true,
+            "alt" => alt = true,
+            other => key_part = other.to_ascii_lowercase(),
+        }
+    }
+
+    if key_part.is_empty() {
+        return String::new();
+    }
+
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("ctrl");
+    }
+    if shift {
+        parts.push("shift");
+    }
+    if alt {
+        parts.push("alt");
+    }
+
+    let mut out = parts.join("+");
+    if !out.is_empty() {
+        out.push('+');
+    }
+    out.push_str(&key_part);
+    out
+}
+
+/// Returns the action id of another shortcut already bound to `candidate`, if any.
+pub fn find_shortcut_conflict<'a>(
+    entries: &[(&'a str, &str)],
+    current_action: &str,
+    candidate: &str,
+) -> Option<&'a str> {
+    let target = normalize_shortcut(candidate);
+    if target.is_empty() {
+        return None;
+    }
+
+    entries
+        .iter()
+        .find(|(action, expr)| *action != current_action && normalize_shortcut(expr) == target)
+        .map(|(action, _)| *action)
+}
+
+#[cfg(test)]
+mod conflict_tests {
+    use super::{find_shortcut_conflict, normalize_shortcut};
+
+    #[test]
+    fn shortcut_conflict_detects_normalized_duplicates() {
+        assert_eq!(normalize_shortcut("Control+Shift+f"), "ctrl+shift+f");
+        let entries = [
+            ("find", "Ctrl+F"),
+            ("bold", "Ctrl+B"),
+        ];
+        assert_eq!(find_shortcut_conflict(&entries, "bold", "ctrl+f"), Some("find"));
+        assert_eq!(find_shortcut_conflict(&entries, "find", "Ctrl+F"), None);
+        assert_eq!(find_shortcut_conflict(&entries, "bold", "Ctrl+I"), None);
+    }
+}

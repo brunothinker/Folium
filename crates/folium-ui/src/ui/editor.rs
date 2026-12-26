@@ -11,6 +11,16 @@ use crate::buffer_adapter;
 use crate::i18n::I18n;
 use crate::state::AppState;
 
+
+fn format_tip(label: &str, shortcut: &str) -> String {
+    let s = shortcut.trim();
+    if s.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({s})")
+    }
+}
+
 pub struct EditorView {
     pub toolbar: adw::ToolbarView,
     pub title_entry: gtk4::Entry,
@@ -33,6 +43,8 @@ pub struct EditorView {
     pub zoom_in_btn: gtk4::Button,
     pub zoom_out_btn: gtk4::Button,
     pub zoom_reset_btn: gtk4::Button,
+    pub find_entry: gtk4::SearchEntry,
+    pub format_btns: Vec<(&'static str, gtk4::Button)>,
 }
 
 pub fn install_editor_css() {
@@ -638,6 +650,7 @@ pub fn build_editor_view(
             tv.grab_focus();
         });
     }
+    let format_btns = inline_btns.clone();
     toolbar_slot.append(&make_sep());
 
     let format_font_size = |val: f64| -> String {
@@ -1873,30 +1886,6 @@ pub fn build_editor_view(
         find_entry.add_controller(key_ctrl);
     }
 
-    // Ctrl+F on the window focuses the find-in-note entry.
-    {
-        let key_ctrl = gtk4::EventControllerKey::new();
-        key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let entry_c = find_entry.clone();
-        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
-            let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
-            let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
-            if ctrl
-                && !shift
-                && key
-                    .name()
-                    .as_deref()
-                    .map(|n| n.eq_ignore_ascii_case("f"))
-                    .unwrap_or(false)
-            {
-                entry_c.grab_focus();
-                entry_c.select_region(0, -1);
-                return gtk4::glib::Propagation::Stop;
-            }
-            gtk4::glib::Propagation::Proceed
-        });
-        window.add_controller(key_ctrl);
-    }
 
     let lbl_words_unit = i18n.t("editor.words").to_string();
     let lbl_chars_unit = i18n.t("editor.chars").to_string();
@@ -2306,5 +2295,38 @@ pub fn build_editor_view(
         zoom_in_btn,
         zoom_out_btn,
         zoom_reset_btn,
+        find_entry,
+        format_btns,
+    }
+}
+
+
+impl EditorView {
+    pub fn sync_shortcut_tooltips(
+        &self,
+        i18n: &crate::i18n::I18n,
+        shortcuts: &folium_core::config::ShortcutsConfig,
+    ) {
+        let base_find = i18n.t("editor.find_placeholder");
+        let find_label = base_find.trim_end_matches(['.', '…']).trim();
+        self.find_entry
+            .set_tooltip_text(Some(&format_tip(find_label, &shortcuts.find_in_note)));
+
+        let items = [
+            ("bold", "toolbar.bold", shortcuts.bold.as_str()),
+            ("italic", "toolbar.italic", shortcuts.italic.as_str()),
+            ("underline", "toolbar.underline", shortcuts.underline.as_str()),
+            (
+                "strikethrough",
+                "toolbar.strikethrough",
+                shortcuts.strikethrough.as_str(),
+            ),
+        ];
+        for (tag, key, shortcut) in items {
+            if let Some((_, btn)) = self.format_btns.iter().find(|(t, _)| *t == tag) {
+                let label = i18n.t(key);
+                btn.set_tooltip_text(Some(&format_tip(label, shortcut)));
+            }
+        }
     }
 }

@@ -259,6 +259,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     // Content views.
     install_editor_css();
     let editor = build_editor_view(&window, &state, &i18n, &top_bars_size_group);
+    editor.sync_shortcut_tooltips(&i18n, &state.borrow().config.shortcuts);
     let bottom_bars_size_group = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
     bottom_bars_size_group.add_widget(&footer_row);
     bottom_bars_size_group.add_widget(&editor.status_bar);
@@ -1188,10 +1189,33 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     {
         let stack = stack.clone();
         let refresh = Rc::clone(&refresh_lists_impl);
+        let state_back = Rc::clone(&state);
+        let i18n_back = Rc::clone(&i18n);
+        let find_entry_back = editor.find_entry.clone();
+        let format_btns_back = editor.format_btns.clone();
         settings.back_btn.connect_clicked(move |_| {
             refresh();
             stack.set_visible_child_name("editor");
-        });
+        {
+            let sc = state_back.borrow().config.shortcuts.clone();
+            let base_find = i18n_back.t("editor.find_placeholder");
+            let find_label = base_find.trim_end_matches(['.', '…']).trim();
+            let find_tip = if sc.find_in_note.trim().is_empty() { find_label.to_string() } else { format!("{find_label} ({})", sc.find_in_note.trim()) };
+            find_entry_back.set_tooltip_text(Some(&find_tip));
+            for (tag, btn) in &format_btns_back {
+                let (key, shortcut) = match *tag {
+                    "bold" => ("toolbar.bold", sc.bold.as_str()),
+                    "italic" => ("toolbar.italic", sc.italic.as_str()),
+                    "underline" => ("toolbar.underline", sc.underline.as_str()),
+                    "strikethrough" => ("toolbar.strikethrough", sc.strikethrough.as_str()),
+                    _ => continue,
+                };
+                let label = i18n_back.t(key);
+                let tip = if shortcut.trim().is_empty() { label.to_string() } else { format!("{label} ({})", shortcut.trim()) };
+                btn.set_tooltip_text(Some(&tip));
+            }
+        }
+    });
     }
     {
         let prompt = Rc::clone(&prompt_folder_dialog);
@@ -1486,6 +1510,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let zoom_in_k = editor.zoom_in_btn.clone();
         let zoom_out_k = editor.zoom_out_btn.clone();
         let zoom_reset_k = editor.zoom_reset_btn.clone();
+        let find_entry_k = editor.find_entry.clone();
 
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let in_text_input = gtk4::prelude::GtkWindowExt::focus(&window_k)
@@ -1518,32 +1543,24 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 open_create_k(false);
                 return gtk4::glib::Propagation::Stop;
             }
-            if key_matches_shortcut(key, mods, &shortcuts.zoom_in)
-                || (mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-                    && matches!(
-                        key,
-                        gtk4::gdk::Key::plus
-                            | gtk4::gdk::Key::equal
-                            | gtk4::gdk::Key::KP_Add
-                    ))
-            {
+            if key_matches_shortcut(key, mods, &shortcuts.find_in_note) {
+                find_entry_k.grab_focus();
+                find_entry_k.select_region(0, -1);
+                return gtk4::glib::Propagation::Stop;
+            }
+            if key_matches_shortcut(key, mods, &shortcuts.zoom_in) {
                 zoom_in_k.emit_clicked();
                 return gtk4::glib::Propagation::Stop;
             }
-            if key_matches_shortcut(key, mods, &shortcuts.zoom_out)
-                || (mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-                    && matches!(key, gtk4::gdk::Key::minus | gtk4::gdk::Key::KP_Subtract))
-            {
+            if key_matches_shortcut(key, mods, &shortcuts.zoom_out) {
                 zoom_out_k.emit_clicked();
                 return gtk4::glib::Propagation::Stop;
             }
-            if mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
-                && matches!(key, gtk4::gdk::Key::_0 | gtk4::gdk::Key::KP_0)
-            {
+            if key_matches_shortcut(key, mods, &shortcuts.zoom_reset) {
                 zoom_reset_k.emit_clicked();
                 return gtk4::glib::Propagation::Stop;
             }
-            if key_matches_shortcut(key, mods, "Ctrl+B") {
+            if key_matches_shortcut(key, mods, &shortcuts.bold) {
                 let mut fmt = active_fmt_k.borrow_mut();
                 let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "bold", fmt.bold);
                 fmt.bold = next;
@@ -1552,7 +1569,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 sync_fmt_k();
                 return gtk4::glib::Propagation::Stop;
             }
-            if key_matches_shortcut(key, mods, "Ctrl+I") {
+            if key_matches_shortcut(key, mods, &shortcuts.italic) {
                 let mut fmt = active_fmt_k.borrow_mut();
                 let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "italic", fmt.italic);
                 fmt.italic = next;
@@ -1561,11 +1578,24 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 sync_fmt_k();
                 return gtk4::glib::Propagation::Stop;
             }
-            if key_matches_shortcut(key, mods, "Ctrl+U") {
+            if key_matches_shortcut(key, mods, &shortcuts.underline) {
                 let mut fmt = active_fmt_k.borrow_mut();
                 let next =
                     buffer_adapter::toggle_inline_tag_state(&buffer_k, "underline", fmt.underline);
                 fmt.underline = next;
+                drop(fmt);
+                *fmt_ov_k.borrow_mut() = true;
+                sync_fmt_k();
+                return gtk4::glib::Propagation::Stop;
+            }
+            if key_matches_shortcut(key, mods, &shortcuts.strikethrough) {
+                let mut fmt = active_fmt_k.borrow_mut();
+                let next = buffer_adapter::toggle_inline_tag_state(
+                    &buffer_k,
+                    "strikethrough",
+                    fmt.strikethrough,
+                );
+                fmt.strikethrough = next;
                 drop(fmt);
                 *fmt_ov_k.borrow_mut() = true;
                 sync_fmt_k();

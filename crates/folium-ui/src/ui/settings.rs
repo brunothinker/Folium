@@ -1,3 +1,51 @@
+fn hide_all_shortcut_reload_buttons(root: &gtk4::Widget) {
+    if root.widget_name() == "shortcut-reload-btn" {
+        root.set_visible(false);
+        root.set_sensitive(false);
+    }
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        hide_all_shortcut_reload_buttons(&w);
+        child = w.next_sibling();
+    }
+}
+
+fn set_modal_conflict(win: &adw::Window, msg: Option<&str>) {
+    let Some(root) = win.content() else { return; };
+    let container = root
+        .clone()
+        .downcast::<adw::ToolbarView>()
+        .ok()
+        .and_then(|tv| tv.content())
+        .unwrap_or(root);
+    let Ok(vbox) = container.downcast::<gtk4::Box>() else { return; };
+    let mut child = vbox.first_child();
+    while let Some(w) = child {
+        if w.widget_name() == "shortcut-conflict-label"
+            && let Ok(lbl) = w.clone().downcast::<gtk4::Label>()
+        {
+                if let Some(text) = msg {
+                    lbl.set_label(text);
+                    lbl.set_visible(true);
+                } else {
+                    lbl.set_visible(false);
+                }
+                return;
+        }
+        child = w.next_sibling();
+    }
+    if let Some(text) = msg {
+        let lbl = gtk4::Label::builder()
+            .name("shortcut-conflict-label")
+            .label(text)
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["caption", "error"])
+            .build();
+        vbox.append(&lbl);
+    }
+}
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -240,40 +288,64 @@ pub fn build_settings_view(
         "emblem-system-symbolic",
     );
 
-    let (
-        sc_save_init,
-        sc_rename_init,
-        sc_delete_init,
-        sc_new_note_init,
-        sc_new_folder_init,
-        sc_zoom_in_init,
-        sc_zoom_out_init,
-    ) = {
+    let sc_init = {
         let st = state.borrow();
-        (
-            st.config.shortcuts.save_note.clone(),
-            st.config.shortcuts.rename.clone(),
-            st.config.shortcuts.delete.clone(),
-            st.config.shortcuts.new_note.clone(),
-            st.config.shortcuts.new_folder.clone(),
-            st.config.shortcuts.zoom_in.clone(),
-            st.config.shortcuts.zoom_out.clone(),
-        )
+        st.config.shortcuts.clone()
     };
 
     let shortcuts_page = adw::PreferencesPage::new();
-    let shortcuts_group = adw::PreferencesGroup::builder()
+    let intro_group = adw::PreferencesGroup::builder()
         .title(i18n.t("settings.tab_shortcuts"))
         .description(i18n.t("settings.shortcuts_desc"))
         .build();
+    shortcuts_page.add(&intro_group);
 
-    let sc_rename_val = Rc::new(RefCell::new(sc_rename_init));
-    let sc_delete_val = Rc::new(RefCell::new(sc_delete_init));
-    let sc_save_val = Rc::new(RefCell::new(sc_save_init));
-    let sc_new_note_val = Rc::new(RefCell::new(sc_new_note_init));
-    let sc_new_folder_val = Rc::new(RefCell::new(sc_new_folder_init));
-    let sc_zoom_in_val = Rc::new(RefCell::new(sc_zoom_in_init));
-    let sc_zoom_out_val = Rc::new(RefCell::new(sc_zoom_out_init));
+    let vault_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.shortcuts_group_vault"))
+        .build();
+    let edit_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.shortcuts_group_edit"))
+        .build();
+    let format_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.shortcuts_group_format"))
+        .build();
+    let view_group = adw::PreferencesGroup::builder()
+        .title(i18n.t("settings.shortcuts_group_view"))
+        .build();
+
+    let sc_rename_val = Rc::new(RefCell::new(sc_init.rename));
+    let sc_delete_val = Rc::new(RefCell::new(sc_init.delete));
+    let sc_save_val = Rc::new(RefCell::new(sc_init.save_note));
+    let sc_new_note_val = Rc::new(RefCell::new(sc_init.new_note));
+    let sc_new_folder_val = Rc::new(RefCell::new(sc_init.new_folder));
+    let sc_zoom_in_val = Rc::new(RefCell::new(sc_init.zoom_in));
+    let sc_zoom_out_val = Rc::new(RefCell::new(sc_init.zoom_out));
+    let sc_zoom_reset_val = Rc::new(RefCell::new(sc_init.zoom_reset));
+    let sc_find_val = Rc::new(RefCell::new(sc_init.find_in_note));
+    let sc_bold_val = Rc::new(RefCell::new(sc_init.bold));
+    let sc_italic_val = Rc::new(RefCell::new(sc_init.italic));
+    let sc_underline_val = Rc::new(RefCell::new(sc_init.underline));
+    let sc_strike_val = Rc::new(RefCell::new(sc_init.strikethrough));
+    let sc_undo_val = Rc::new(RefCell::new(sc_init.undo));
+    let sc_redo_val = Rc::new(RefCell::new(sc_init.redo));
+
+    let all_shortcuts: Vec<(&'static str, String, Rc<RefCell<String>>)> = vec![
+        ("rename", i18n.t("settings.shortcut_rename").to_string(), Rc::clone(&sc_rename_val)),
+        ("delete", i18n.t("settings.shortcut_delete").to_string(), Rc::clone(&sc_delete_val)),
+        ("save_note", i18n.t("settings.shortcut_save").to_string(), Rc::clone(&sc_save_val)),
+        ("new_note", i18n.t("settings.shortcut_new_note").to_string(), Rc::clone(&sc_new_note_val)),
+        ("new_folder", i18n.t("settings.shortcut_new_folder").to_string(), Rc::clone(&sc_new_folder_val)),
+        ("zoom_in", i18n.t("settings.shortcut_zoom_in").to_string(), Rc::clone(&sc_zoom_in_val)),
+        ("zoom_out", i18n.t("settings.shortcut_zoom_out").to_string(), Rc::clone(&sc_zoom_out_val)),
+        ("zoom_reset", i18n.t("settings.shortcut_zoom_reset").to_string(), Rc::clone(&sc_zoom_reset_val)),
+        ("find_in_note", i18n.t("settings.shortcut_find_in_note").to_string(), Rc::clone(&sc_find_val)),
+        ("bold", i18n.t("settings.shortcut_bold").to_string(), Rc::clone(&sc_bold_val)),
+        ("italic", i18n.t("settings.shortcut_italic").to_string(), Rc::clone(&sc_italic_val)),
+        ("underline", i18n.t("settings.shortcut_underline").to_string(), Rc::clone(&sc_underline_val)),
+        ("strikethrough", i18n.t("settings.shortcut_strikethrough").to_string(), Rc::clone(&sc_strike_val)),
+        ("undo", i18n.t("settings.shortcut_undo").to_string(), Rc::clone(&sc_undo_val)),
+        ("redo", i18n.t("settings.shortcut_redo").to_string(), Rc::clone(&sc_redo_val)),
+    ];
 
     let save_shortcuts_now: Rc<dyn Fn()> = Rc::new({
         let state_sc = Rc::clone(state);
@@ -284,6 +356,14 @@ pub fn build_settings_view(
         let v_folder = Rc::clone(&sc_new_folder_val);
         let v_zoom_in = Rc::clone(&sc_zoom_in_val);
         let v_zoom_out = Rc::clone(&sc_zoom_out_val);
+        let v_zoom_reset = Rc::clone(&sc_zoom_reset_val);
+        let v_find = Rc::clone(&sc_find_val);
+        let v_bold = Rc::clone(&sc_bold_val);
+        let v_italic = Rc::clone(&sc_italic_val);
+        let v_underline = Rc::clone(&sc_underline_val);
+        let v_strike = Rc::clone(&sc_strike_val);
+        let v_undo = Rc::clone(&sc_undo_val);
+        let v_redo = Rc::clone(&sc_redo_val);
         move || {
             let mut st = state_sc.borrow_mut();
             let config_path = st.config_path.clone();
@@ -295,6 +375,14 @@ pub fn build_settings_view(
                 new_folder: v_folder.borrow().clone(),
                 zoom_in: v_zoom_in.borrow().clone(),
                 zoom_out: v_zoom_out.borrow().clone(),
+                zoom_reset: v_zoom_reset.borrow().clone(),
+                find_in_note: v_find.borrow().clone(),
+                bold: v_bold.borrow().clone(),
+                italic: v_italic.borrow().clone(),
+                underline: v_underline.borrow().clone(),
+                strikethrough: v_strike.borrow().clone(),
+                undo: v_undo.borrow().clone(),
+                redo: v_redo.borrow().clone(),
             };
             let _ = st.config.set_shortcuts(updated, &config_path);
         }
@@ -315,6 +403,7 @@ pub fn build_settings_view(
     let modal_hint = i18n.t("settings.shortcut_hint").to_string();
     let cancel_label = i18n.t("settings.cancel").to_string();
     let confirm_label = i18n.t("settings.confirm").to_string();
+    let conflict_tpl = i18n.t("settings.shortcut_conflict").to_string();
 
     let open_shortcut_modal = {
         let parent_win = window.clone();
@@ -394,6 +483,13 @@ pub fn build_settings_view(
 
                 content.append(&desc);
                 content.append(&preview_box);
+    let conflict_label = gtk4::Label::builder()
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["caption", "error"])
+        .visible(false)
+        .build();
+    content.append(&conflict_label);
                 content.append(&hint);
                 dlg_toolbar.set_content(Some(&content));
                 dlg.set_content(Some(&dlg_toolbar));
@@ -406,16 +502,50 @@ pub fn build_settings_view(
                     let d = dlg.clone();
                     let cap = Rc::clone(&captured);
                     let lbl = preview_label.clone();
+                    let all_shortcuts = all_shortcuts.clone();
                     let ok_btn = confirm_btn.clone();
+                    let conflict_tpl = conflict_tpl.clone();
                     key_ctrl.connect_key_pressed(move |_, key, _, mods| {
                         if key == gtk4::gdk::Key::Escape {
                             d.close();
                             return gtk4::glib::Propagation::Stop;
                         }
                         if let Some(formatted) = format_captured_shortcut(key, mods) {
-                            *cap.borrow_mut() = Some(formatted.clone());
+                            let entries_owned: Vec<(&str, String)> = all_shortcuts
+                                .iter()
+                                .map(|(id, _, rc)| (*id, rc.borrow().clone()))
+                                .collect();
+                            let entries_ref: Vec<(&str, &str)> = entries_owned
+                                .iter()
+                                .map(|(id, expr)| (*id, expr.as_str()))
+                                .collect();
+                            let current_id = all_shortcuts
+                                .iter()
+                                .find(|(_, label, _)| label == &action_label)
+                                .map(|(id, _, _)| *id)
+                                .unwrap_or("");
+                            let conflict_name = crate::shortcuts::find_shortcut_conflict(
+                                &entries_ref,
+                                current_id,
+                                &formatted,
+                            )
+                            .and_then(|cid| {
+                                all_shortcuts
+                                    .iter()
+                                    .find(|(id, _, _)| *id == cid)
+                                    .map(|(_, label, _)| label.clone())
+                            });
                             lbl.set_label(&formatted);
-                            ok_btn.set_sensitive(true);
+                            if let Some(other_fn) = conflict_name {
+                                *cap.borrow_mut() = None;
+                                ok_btn.set_sensitive(false);
+                                set_modal_conflict(&d, Some(&conflict_tpl.replace("{shortcut}", &formatted).replace("{action}", &other_fn)));
+                            } else {
+                                *cap.borrow_mut() = Some(formatted);
+                                ok_btn.set_sensitive(true);
+                                conflict_label.set_visible(false);
+                set_modal_conflict(&d, None);
+                            }
                         }
                         gtk4::glib::Propagation::Stop
                     });
@@ -536,15 +666,147 @@ pub fn build_settings_view(
         i18n.t("settings.shortcut_zoom_out"),
         Rc::clone(&sc_zoom_out_val),
     );
+    let (row_zoom_reset, btn_zoom_reset) = make_shortcut_row(
+        i18n.t("settings.shortcut_zoom_reset"),
+        Rc::clone(&sc_zoom_reset_val),
+    );
+    let (row_find, btn_find) = make_shortcut_row(
+        i18n.t("settings.shortcut_find_in_note"),
+        Rc::clone(&sc_find_val),
+    );
+    let (row_bold, btn_bold) = make_shortcut_row(
+        i18n.t("settings.shortcut_bold"),
+        Rc::clone(&sc_bold_val),
+    );
+    let (row_italic, btn_italic) = make_shortcut_row(
+        i18n.t("settings.shortcut_italic"),
+        Rc::clone(&sc_italic_val),
+    );
+    let (row_underline, btn_underline) = make_shortcut_row(
+        i18n.t("settings.shortcut_underline"),
+        Rc::clone(&sc_underline_val),
+    );
+    let (row_strike, btn_strike) = make_shortcut_row(
+        i18n.t("settings.shortcut_strikethrough"),
+        Rc::clone(&sc_strike_val),
+    );
+    let (row_undo, btn_undo) = make_shortcut_row(
+        i18n.t("settings.shortcut_undo"),
+        Rc::clone(&sc_undo_val),
+    );
+    let (row_redo, btn_redo) = make_shortcut_row(
+        i18n.t("settings.shortcut_redo"),
+        Rc::clone(&sc_redo_val),
+    );
 
-    shortcuts_group.add(&row_rename);
-    shortcuts_group.add(&row_delete);
-    shortcuts_group.add(&row_save);
-    shortcuts_group.add(&row_new_note);
-    shortcuts_group.add(&row_new_folder);
-    shortcuts_group.add(&row_zoom_in);
-    shortcuts_group.add(&row_zoom_out);
-    shortcuts_page.add(&shortcuts_group);
+    vault_group.add(&row_rename);
+    vault_group.add(&row_delete);
+    vault_group.add(&row_save);
+    vault_group.add(&row_new_note);
+    vault_group.add(&row_new_folder);
+
+    edit_group.add(&row_find);
+    edit_group.add(&row_undo);
+    edit_group.add(&row_redo);
+
+    format_group.add(&row_bold);
+    format_group.add(&row_italic);
+    format_group.add(&row_underline);
+    format_group.add(&row_strike);
+
+    view_group.add(&row_zoom_in);
+    view_group.add(&row_zoom_out);
+    view_group.add(&row_zoom_reset);
+
+
+fn attach_row_reload(
+    row: &adw::ActionRow,
+    val: &Rc<RefCell<String>>,
+    btn: &gtk4::Button,
+    default_shortcut: &str,
+    tooltip_label: &str,
+    save_fn: &Rc<dyn Fn()>,
+) -> Rc<dyn Fn()> {
+    let reload_btn = gtk4::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .valign(gtk4::Align::Center)
+        .tooltip_text(tooltip_label)
+        .css_name("flat")
+        .build();
+
+    let sync_ui: Rc<dyn Fn()> = {
+        let val = Rc::clone(val);
+        let btn = btn.clone();
+        let reload_btn = reload_btn.clone();
+        let default_s = default_shortcut.to_string();
+        Rc::new(move || {
+            let cur = val.borrow().clone();
+            let is_custom = cur != default_s;
+            btn.set_label(if cur.is_empty() { "Add shortcut" } else { &cur });
+            reload_btn.set_widget_name("shortcut-reload-btn");
+            reload_btn.set_visible(is_custom);
+            reload_btn.set_sensitive(is_custom);
+        })
+    };
+
+    sync_ui();
+
+    let val_c = Rc::clone(val);
+    let save_c = Rc::clone(save_fn);
+    let default_s = default_shortcut.to_string();
+    let sync_c = Rc::clone(&sync_ui);
+    reload_btn.connect_clicked(move |_| {
+        *val_c.borrow_mut() = default_s.clone();
+        save_c();
+        sync_c();
+    });
+
+    // Re-sync immediately whenever the shortcut button label changes (e.g. after clicking delete/trash)
+    let default_on_label = default_shortcut.to_string();
+    let reload_on_label = reload_btn.clone();
+    btn.connect_label_notify(move |b| {
+        let lbl = b.label().unwrap_or_default();
+        let is_custom = lbl.as_str() != default_on_label;
+        reload_on_label.set_visible(is_custom);
+        reload_on_label.set_sensitive(is_custom);
+    });
+    // Re-sync whenever the shortcut button is clicked (covers record/clear flows after dialog/key capture)
+    let sync_after_btn = Rc::clone(&sync_ui);
+    btn.connect_clicked(move |_| {
+        let sync_idle = Rc::clone(&sync_after_btn);
+        gtk4::glib::idle_add_local_once(move || {
+            sync_idle();
+        });
+    });
+
+    row.add_suffix(&reload_btn);
+    sync_ui
+}
+
+    let def_shortcuts = folium_core::config::ShortcutsConfig::default();
+    let reload_tip = i18n.t("settings.shortcut_reset_one");
+    let _reload_syncs: Vec<Rc<dyn Fn()>> = vec![
+        attach_row_reload(&row_rename, &sc_rename_val, &btn_rename, &def_shortcuts.rename, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_delete, &sc_delete_val, &btn_delete, &def_shortcuts.delete, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_save, &sc_save_val, &btn_save, &def_shortcuts.save_note, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_new_note, &sc_new_note_val, &btn_new_note, &def_shortcuts.new_note, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_new_folder, &sc_new_folder_val, &btn_new_folder, &def_shortcuts.new_folder, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_find, &sc_find_val, &btn_find, &def_shortcuts.find_in_note, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_bold, &sc_bold_val, &btn_bold, &def_shortcuts.bold, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_italic, &sc_italic_val, &btn_italic, &def_shortcuts.italic, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_underline, &sc_underline_val, &btn_underline, &def_shortcuts.underline, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_strike, &sc_strike_val, &btn_strike, &def_shortcuts.strikethrough, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_undo, &sc_undo_val, &btn_undo, &def_shortcuts.undo, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_redo, &sc_redo_val, &btn_redo, &def_shortcuts.redo, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_zoom_in, &sc_zoom_in_val, &btn_zoom_in, &def_shortcuts.zoom_in, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_zoom_out, &sc_zoom_out_val, &btn_zoom_out, &def_shortcuts.zoom_out, reload_tip, &save_shortcuts_now),
+        attach_row_reload(&row_zoom_reset, &sc_zoom_reset_val, &btn_zoom_reset, &def_shortcuts.zoom_reset, reload_tip, &save_shortcuts_now),
+    ];
+
+    shortcuts_page.add(&vault_group);
+    shortcuts_page.add(&edit_group);
+    shortcuts_page.add(&format_group);
+    shortcuts_page.add(&view_group);
 
     let reset_group = adw::PreferencesGroup::new();
     let reset_btn = gtk4::Button::builder()
@@ -575,6 +837,14 @@ pub fn build_settings_view(
         let v_folder = Rc::clone(&sc_new_folder_val);
         let v_zoom_in = Rc::clone(&sc_zoom_in_val);
         let v_zoom_out = Rc::clone(&sc_zoom_out_val);
+        let v_zoom_reset = Rc::clone(&sc_zoom_reset_val);
+        let v_find = Rc::clone(&sc_find_val);
+        let v_bold = Rc::clone(&sc_bold_val);
+        let v_italic = Rc::clone(&sc_italic_val);
+        let v_underline = Rc::clone(&sc_underline_val);
+        let v_strike = Rc::clone(&sc_strike_val);
+        let v_undo = Rc::clone(&sc_undo_val);
+        let v_redo = Rc::clone(&sc_redo_val);
         let br = btn_rename.clone();
         let bd = btn_delete.clone();
         let bs = btn_save.clone();
@@ -582,7 +852,16 @@ pub fn build_settings_view(
         let bf = btn_new_folder.clone();
         let bzi = btn_zoom_in.clone();
         let bzo = btn_zoom_out.clone();
+        let bzr = btn_zoom_reset.clone();
+        let bfi = btn_find.clone();
+        let bbo = btn_bold.clone();
+        let bit = btn_italic.clone();
+        let bul = btn_underline.clone();
+        let bst = btn_strike.clone();
+        let bun = btn_undo.clone();
+        let bre = btn_redo.clone();
 
+        let page_ref = shortcuts_page.clone();
         reset_btn.connect_clicked(move |_| {
             let dlg = adw::MessageDialog::builder()
                 .transient_for(&parent_win)
@@ -604,6 +883,14 @@ pub fn build_settings_view(
             let v_folder = Rc::clone(&v_folder);
             let v_zoom_in = Rc::clone(&v_zoom_in);
             let v_zoom_out = Rc::clone(&v_zoom_out);
+            let v_zoom_reset = Rc::clone(&v_zoom_reset);
+            let v_find = Rc::clone(&v_find);
+            let v_bold = Rc::clone(&v_bold);
+            let v_italic = Rc::clone(&v_italic);
+            let v_underline = Rc::clone(&v_underline);
+            let v_strike = Rc::clone(&v_strike);
+            let v_undo = Rc::clone(&v_undo);
+            let v_redo = Rc::clone(&v_redo);
             let br = br.clone();
             let bd = bd.clone();
             let bs = bs.clone();
@@ -611,7 +898,16 @@ pub fn build_settings_view(
             let bf = bf.clone();
             let bzi = bzi.clone();
             let bzo = bzo.clone();
+            let bzr = bzr.clone();
+            let bfi = bfi.clone();
+            let bbo = bbo.clone();
+            let bit = bit.clone();
+            let bul = bul.clone();
+            let bst = bst.clone();
+            let bun = bun.clone();
+            let bre = bre.clone();
 
+            let page_ref_inner = page_ref.clone();
             dlg.connect_response(None, move |_, resp| {
                 if resp == "reset" {
                     let def = ShortcutsConfig::default();
@@ -621,12 +917,21 @@ pub fn build_settings_view(
                         (&v_save, &bs, &def.save_note),
                         (&v_note, &bn, &def.new_note),
                         (&v_folder, &bf, &def.new_folder),
+                        (&v_find, &bfi, &def.find_in_note),
+                        (&v_bold, &bbo, &def.bold),
+                        (&v_italic, &bit, &def.italic),
+                        (&v_underline, &bul, &def.underline),
+                        (&v_strike, &bst, &def.strikethrough),
+                        (&v_undo, &bun, &def.undo),
+                        (&v_redo, &bre, &def.redo),
                         (&v_zoom_in, &bzi, &def.zoom_in),
                         (&v_zoom_out, &bzo, &def.zoom_out),
+                        (&v_zoom_reset, &bzr, &def.zoom_reset),
                     ] {
                         *val.borrow_mut() = new_label.clone();
                         btn.remove_css_class("suggested-action");
                         btn.set_label(new_label);
+                        hide_all_shortcut_reload_buttons(page_ref_inner.upcast_ref());
                     }
                     save_fn();
                 }
