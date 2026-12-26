@@ -11,7 +11,6 @@ use crate::buffer_adapter;
 use crate::i18n::I18n;
 use crate::state::AppState;
 
-
 fn format_tip(label: &str, shortcut: &str) -> String {
     let s = shortcut.trim();
     if s.is_empty() {
@@ -81,6 +80,247 @@ pub fn install_editor_css() {
         colorchooser .color-editor,
         colorchooser colorswatch {
             min-height: 22px;
+        }
+        .sidebar-compact .folium-sidebar .navigation-sidebar,
+        .sidebar-compact .folium-sidebar listbox {
+            padding: 0;
+        }
+        .sidebar-compact .navigation-sidebar {
+            padding: 0;
+        }
+        .folium-sidebar .navigation-sidebar row,
+        .folium-sidebar .navigation-sidebar row:hover,
+        .folium-sidebar .navigation-sidebar row:selected,
+        .folium-sidebar .navigation-sidebar row:active,
+        .active-note-row,
+        .active-note-row:hover {
+            border-radius: 6px;
+        }
+        .active-note-row {
+            background-color: rgba(255, 255, 255, 0.1);
+            color: inherit;
+        }
+        .active-note-row label,
+        .active-note-row image {
+            color: inherit;
+        }
+        .sidebar-compact .navigation-sidebar row,
+        .sidebar-compact listbox row {
+            min-height: 22px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            font-size: 0.90em;
+        }
+        .sidebar-compact .navigation-sidebar row > box,
+        .sidebar-compact .navigation-sidebar row box.header,
+        .sidebar-compact listbox row > box,
+        .sidebar-compact listbox row box.header {
+            min-height: 22px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-compact .navigation-sidebar row image,
+        .sidebar-compact listbox row image {
+            -gtk-icon-size: 13px;
+            margin-top: 0;
+            margin-bottom: 0;
+        }
+        .sidebar-compact .navigation-sidebar row label,
+        .sidebar-compact listbox row label {
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-compact .navigation-sidebar row button,
+        .sidebar-compact listbox row button {
+            min-width: 20px;
+            min-height: 20px;
+            padding: 0;
+            margin: 0;
+        }
+        .sidebar-compact .sidebar-actions {
+            margin-top: 2px;
+            margin-bottom: 2px;
+        }
+        .sidebar-compact .sidebar-actions button,
+        .sidebar-compact .sidebar-actions menubutton > button,
+        .sidebar-compact .sidebar-trash-btn,
+        .sidebar-compact .sidebar-settings-btn {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 1px 4px;
+            margin: 0;
+        }
+        .sidebar-compact .sidebar-actions image,
+        .sidebar-compact .sidebar-trash-btn image,
+        .sidebar-compact .sidebar-settings-btn image {
+            -gtk-icon-size: 14px;
+        }
+        .sidebar-compact .sidebar-actions entry {
+            min-height: 24px;
+            padding-top: 0;
+            padding-bottom: 0;
+            font-size: 0.90em;
+        }
+        .sidebar-medium .folium-sidebar .navigation-sidebar,
+        .sidebar-medium .folium-sidebar listbox {
+            padding: 0;
+        }
+        .sidebar-medium .navigation-sidebar {
+            padding: 0;
+        }
+        .sidebar-medium .navigation-sidebar row,
+        .sidebar-medium listbox row {
+            min-height: 26px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            font-size: 1.00em;
+        }
+        .sidebar-medium .navigation-sidebar row > box,
+        .sidebar-medium .navigation-sidebar row box.header,
+        .sidebar-medium listbox row > box,
+        .sidebar-medium listbox row box.header {
+            min-height: 26px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-medium .navigation-sidebar row image,
+        .sidebar-medium listbox row image {
+            -gtk-icon-size: 15px;
+            margin-top: 0;
+            margin-bottom: 0;
+        }
+        .sidebar-medium .navigation-sidebar row label,
+        .sidebar-medium listbox row label {
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-medium .navigation-sidebar row button,
+        .sidebar-medium listbox row button {
+            min-width: 22px;
+            min-height: 22px;
+            padding: 0;
+            margin: 0;
+        }
+        .sidebar-medium .sidebar-actions {
+            margin-top: 2px;
+            margin-bottom: 2px;
+        }
+        .sidebar-medium .sidebar-actions button,
+        .sidebar-medium .sidebar-actions menubutton > button,
+        .sidebar-medium .sidebar-trash-btn,
+        .sidebar-medium .sidebar-settings-btn {
+            min-width: 26px;
+            min-height: 26px;
+            padding: 2px 5px;
+            margin: 0;
+        }
+        .sidebar-medium .sidebar-actions image,
+        .sidebar-medium .sidebar-trash-btn image,
+        .sidebar-medium .sidebar-settings-btn image {
+            -gtk-icon-size: 15px;
+        }
+        .sidebar-medium .sidebar-actions entry {
+            min-height: 26px;
+            padding-top: 0;
+            padding-bottom: 0;
+            font-size: 1.00em;
+        }
+        .sidebar-large .folium-sidebar .navigation-sidebar,
+        .sidebar-large .folium-sidebar listbox {
+            padding: 0;
+        }
+        .sidebar-large .navigation-sidebar {
+            padding: 0;
+        }
+        .sidebar-large .navigation-sidebar row,
+        .sidebar-large listbox row {
+            min-height: 30px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 3px;
+            padding-bottom: 3px;
+            font-size: 1.12em;
+        }
+        .sidebar-large .navigation-sidebar row > box,
+        .sidebar-large .navigation-sidebar row box.header,
+        .sidebar-large listbox row > box,
+        .sidebar-large listbox row box.header {
+            min-height: 30px;
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-large .navigation-sidebar row image,
+        .sidebar-large listbox row image {
+            -gtk-icon-size: 17px;
+            margin-top: 0;
+            margin-bottom: 0;
+        }
+        .sidebar-large .navigation-sidebar row label,
+        .sidebar-large listbox row label {
+            margin-top: 0;
+            margin-bottom: 0;
+            padding-top: 0;
+            padding-bottom: 0;
+        }
+        .sidebar-large .navigation-sidebar row button,
+        .sidebar-large listbox row button {
+            min-width: 26px;
+            min-height: 26px;
+            padding: 0;
+            margin: 0;
+        }
+
+        /* Trash row action buttons: always keep comfortable click targets in all densities */
+        .sidebar-compact .folium-sidebar listbox row button,
+        .sidebar-medium .folium-sidebar listbox row button,
+        .sidebar-large .folium-sidebar listbox row button,
+        .folium-sidebar.sidebar-compact listbox row button,
+        .folium-sidebar.sidebar-medium listbox row button,
+        .folium-sidebar.sidebar-large listbox row button,
+        .folium-sidebar listbox row button.flat,
+        .folium-sidebar listbox row button.destructive-action {
+            min-height: 30px;
+            min-width: 30px;
+            padding: 4px 10px;
+            border-radius: 6px;
+        }
+        .sidebar-large .sidebar-actions {
+            margin-top: 3px;
+            margin-bottom: 3px;
+        }
+        .sidebar-large .sidebar-actions button,
+        .sidebar-large .sidebar-actions menubutton > button,
+        .sidebar-large .sidebar-trash-btn,
+        .sidebar-large .sidebar-settings-btn {
+            min-width: 30px;
+            min-height: 30px;
+            padding: 3px 6px;
+            margin: 0;
+        }
+        .sidebar-large .sidebar-actions image,
+        .sidebar-large .sidebar-trash-btn image,
+        .sidebar-large .sidebar-settings-btn image {
+            -gtk-icon-size: 17px;
+        }
+        .sidebar-large .sidebar-actions entry {
+            min-height: 30px;
+            padding-top: 0;
+            padding-bottom: 0;
+            font-size: 1.12em;
         }
         
 
@@ -1886,7 +2126,6 @@ pub fn build_editor_view(
         find_entry.add_controller(key_ctrl);
     }
 
-
     let lbl_words_unit = i18n.t("editor.words").to_string();
     let lbl_chars_unit = i18n.t("editor.chars").to_string();
     let stats_label = gtk4::Label::builder()
@@ -2300,7 +2539,6 @@ pub fn build_editor_view(
     }
 }
 
-
 impl EditorView {
     pub fn sync_shortcut_tooltips(
         &self,
@@ -2315,7 +2553,11 @@ impl EditorView {
         let items = [
             ("bold", "toolbar.bold", shortcuts.bold.as_str()),
             ("italic", "toolbar.italic", shortcuts.italic.as_str()),
-            ("underline", "toolbar.underline", shortcuts.underline.as_str()),
+            (
+                "underline",
+                "toolbar.underline",
+                shortcuts.underline.as_str(),
+            ),
             (
                 "strikethrough",
                 "toolbar.strikethrough",

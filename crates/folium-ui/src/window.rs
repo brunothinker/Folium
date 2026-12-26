@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use folium_core::{AppConfig, Folder, Note, SortOrder, ThemeMode, Vault};
+use folium_core::{AppConfig, Folder, Note, SidebarSize, SortOrder, ThemeMode, Vault};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -150,6 +150,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .margin_bottom(6)
         .margin_start(12)
         .margin_end(8)
+        .css_classes(["sidebar-actions"])
         .build();
     let sidebar_search_entry = gtk4::SearchEntry::builder()
         .placeholder_text(i18n.t("sidebar.search_placeholder"))
@@ -204,7 +205,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     let sidebar_trash_btn = gtk4::Button::builder()
         .child(&trash_btn_content)
         .tooltip_text(i18n.t("sidebar.trash"))
-        .css_classes(["flat"])
+        .css_classes(["flat", "sidebar-trash-btn"])
         .hexpand(true)
         .halign(gtk4::Align::Fill)
         .build();
@@ -220,7 +221,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .halign(gtk4::Align::Fill)
         .hexpand(true)
         .tooltip_text(i18n.t("settings.title"))
-        .css_classes(["flat"])
+        .css_classes(["flat", "sidebar-settings-btn"])
         .build();
 
     let footer_row = gtk4::Box::builder()
@@ -248,8 +249,25 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     sidebar_trash_btn.set_hexpand(true);
     sidebar_content_box.append(&sidebar_trash_btn);
     sidebar_content_box.append(&sidebar_scroll);
+    sidebar_content_box.add_css_class("folium-sidebar");
     sidebar_content_box.append(&sidebar_footer);
     sidebar_toolbar.set_content(Some(&sidebar_content_box));
+
+    let apply_sidebar_size: Rc<dyn Fn(SidebarSize)> = {
+        let target = window.clone();
+        Rc::new(move |size: SidebarSize| {
+            target.remove_css_class("sidebar-compact");
+            target.remove_css_class("sidebar-medium");
+            target.remove_css_class("sidebar-large");
+            let cls = match size {
+                SidebarSize::Compact => "sidebar-compact",
+                SidebarSize::Medium => "sidebar-medium",
+                SidebarSize::Large => "sidebar-large",
+            };
+            target.add_css_class(cls);
+        })
+    };
+    apply_sidebar_size(state.borrow().config.sidebar_size);
 
     let sidebar_page = adw::NavigationPage::builder()
         .title(i18n.t("editor.sidebar_title"))
@@ -364,7 +382,40 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     split_view.set_content(Some(&content_page));
     stack.add_named(&split_view, Some("editor"));
 
-    let settings = build_settings_view(&window, &state, &i18n, &editor);
+    let settings_split_holder: Rc<RefCell<Option<adw::OverlaySplitView>>> =
+        Rc::new(RefCell::new(None));
+    let trash_split_holder: Rc<RefCell<Option<adw::NavigationSplitView>>> =
+        Rc::new(RefCell::new(None));
+    let apply_sidebar_width: Rc<dyn Fn(i32)> = {
+        let split_main = split_view.clone();
+        let settings_holder = Rc::clone(&settings_split_holder);
+        let trash_holder = Rc::clone(&trash_split_holder);
+        Rc::new(move |width: i32| {
+            let w = width.clamp(240, 480) as f64;
+            split_main.set_min_sidebar_width(w);
+            split_main.set_max_sidebar_width(w);
+            split_main.set_sidebar_width_fraction(0.0);
+            if let Some(ref t_split) = *trash_holder.borrow() {
+                t_split.set_min_sidebar_width(w);
+                t_split.set_max_sidebar_width(w);
+            }
+            if let Some(ref s_split) = *settings_holder.borrow() {
+                s_split.set_min_sidebar_width(w);
+                s_split.set_max_sidebar_width(w);
+                s_split.set_sidebar_width_fraction(0.0);
+            }
+        })
+    };
+    apply_sidebar_width(state.borrow().config.sidebar_width);
+
+    let settings = build_settings_view(
+        &window,
+        &state,
+        &i18n,
+        &editor,
+        Rc::clone(&apply_sidebar_size),
+        Rc::clone(&apply_sidebar_width),
+    );
     stack.add_named(&trash_view.toolbar, Some("trash"));
     stack.add_named(&settings.toolbar, Some("settings"));
     window.set_content(Some(&stack));
@@ -1196,26 +1247,34 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         settings.back_btn.connect_clicked(move |_| {
             refresh();
             stack.set_visible_child_name("editor");
-        {
-            let sc = state_back.borrow().config.shortcuts.clone();
-            let base_find = i18n_back.t("editor.find_placeholder");
-            let find_label = base_find.trim_end_matches(['.', '…']).trim();
-            let find_tip = if sc.find_in_note.trim().is_empty() { find_label.to_string() } else { format!("{find_label} ({})", sc.find_in_note.trim()) };
-            find_entry_back.set_tooltip_text(Some(&find_tip));
-            for (tag, btn) in &format_btns_back {
-                let (key, shortcut) = match *tag {
-                    "bold" => ("toolbar.bold", sc.bold.as_str()),
-                    "italic" => ("toolbar.italic", sc.italic.as_str()),
-                    "underline" => ("toolbar.underline", sc.underline.as_str()),
-                    "strikethrough" => ("toolbar.strikethrough", sc.strikethrough.as_str()),
-                    _ => continue,
+            {
+                let sc = state_back.borrow().config.shortcuts.clone();
+                let base_find = i18n_back.t("editor.find_placeholder");
+                let find_label = base_find.trim_end_matches(['.', '…']).trim();
+                let find_tip = if sc.find_in_note.trim().is_empty() {
+                    find_label.to_string()
+                } else {
+                    format!("{find_label} ({})", sc.find_in_note.trim())
                 };
-                let label = i18n_back.t(key);
-                let tip = if shortcut.trim().is_empty() { label.to_string() } else { format!("{label} ({})", shortcut.trim()) };
-                btn.set_tooltip_text(Some(&tip));
+                find_entry_back.set_tooltip_text(Some(&find_tip));
+                for (tag, btn) in &format_btns_back {
+                    let (key, shortcut) = match *tag {
+                        "bold" => ("toolbar.bold", sc.bold.as_str()),
+                        "italic" => ("toolbar.italic", sc.italic.as_str()),
+                        "underline" => ("toolbar.underline", sc.underline.as_str()),
+                        "strikethrough" => ("toolbar.strikethrough", sc.strikethrough.as_str()),
+                        _ => continue,
+                    };
+                    let label = i18n_back.t(key);
+                    let tip = if shortcut.trim().is_empty() {
+                        label.to_string()
+                    } else {
+                        format!("{label} ({})", shortcut.trim())
+                    };
+                    btn.set_tooltip_text(Some(&tip));
+                }
             }
-        }
-    });
+        });
     }
     {
         let prompt = Rc::clone(&prompt_folder_dialog);

@@ -1,3 +1,7 @@
+pub const MIN_SIDEBAR_WIDTH: i32 = 240;
+pub const MAX_SIDEBAR_WIDTH: i32 = 480;
+pub const DEFAULT_SIDEBAR_WIDTH: i32 = 360;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +17,17 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+}
+
+/// Visual density and icon scale for the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSize {
+    Compact,
+    #[default]
+    #[serde(alias = "normal")]
+    Medium,
+    Large,
 }
 
 /// Ordering criteria for notes in the sidebar.
@@ -208,6 +223,12 @@ pub struct AppConfig {
     /// Preferred sort order for notes in the sidebar.
     #[serde(default)]
     pub sort_order: SortOrder,
+
+    /// Visual density and icon scale for the sidebar.
+    #[serde(default)]
+    pub sidebar_size: SidebarSize,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: i32,
 }
 
 impl Default for AppConfig {
@@ -220,6 +241,8 @@ impl Default for AppConfig {
             auto_save: AutoSaveMode::default(),
             auto_save_delay_ms: default_auto_save_delay_ms(),
             sort_order: SortOrder::default(),
+            sidebar_size: SidebarSize::default(),
+            sidebar_width: default_sidebar_width(),
         }
     }
 }
@@ -315,4 +338,27 @@ impl AppConfig {
         self.sort_order = sort_order;
         self.save_to(config_path)
     }
+
+    /// Updates sidebar icon/button density and persists the config.
+    pub fn set_sidebar_size(
+        &mut self,
+        sidebar_size: SidebarSize,
+        config_path: &Path,
+    ) -> Result<(), FoliumError> {
+        self.sidebar_size = sidebar_size;
+        self.save_to(config_path)
+    }
+
+    pub fn set_sidebar_width(
+        &mut self,
+        sidebar_width: i32,
+        path: &std::path::Path,
+    ) -> Result<(), FoliumError> {
+        self.sidebar_width = sidebar_width.clamp(240, 480);
+        self.save_to(path)
+    }
+}
+
+fn default_sidebar_width() -> i32 {
+    DEFAULT_SIDEBAR_WIDTH
 }

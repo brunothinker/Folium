@@ -81,7 +81,6 @@ pub fn key_matches_shortcut(key: gdk::Key, mods: gdk::ModifierType, shortcut: &s
         || (key_part.eq_ignore_ascii_case("del") && name.eq_ignore_ascii_case("Delete"))
 }
 
-
 /// Normalizes a shortcut expression for duplicate/conflict comparison.
 pub fn normalize_shortcut(shortcut: &str) -> String {
     let mut ctrl = false;
@@ -149,11 +148,11 @@ mod conflict_tests {
     #[test]
     fn shortcut_conflict_detects_normalized_duplicates() {
         assert_eq!(normalize_shortcut("Control+Shift+f"), "ctrl+shift+f");
-        let entries = [
-            ("find", "Ctrl+F"),
-            ("bold", "Ctrl+B"),
-        ];
-        assert_eq!(find_shortcut_conflict(&entries, "bold", "ctrl+f"), Some("find"));
+        let entries = [("find", "Ctrl+F"), ("bold", "Ctrl+B")];
+        assert_eq!(
+            find_shortcut_conflict(&entries, "bold", "ctrl+f"),
+            Some("find")
+        );
         assert_eq!(find_shortcut_conflict(&entries, "find", "Ctrl+F"), None);
         assert_eq!(find_shortcut_conflict(&entries, "bold", "Ctrl+I"), None);
     }

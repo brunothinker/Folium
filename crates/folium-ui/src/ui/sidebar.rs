@@ -697,7 +697,7 @@ pub fn populate_tree_level(
             .build();
 
         if active_note_id == Some(note.id.as_str()) {
-            row.add_css_class("accent");
+            row.add_css_class("active-note-row");
         }
 
         let prefix_box = gtk4::Box::builder()

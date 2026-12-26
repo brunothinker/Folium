@@ -73,9 +73,11 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
 
     let empty_btn = gtk4::Button::builder()
         .label(i18n.t("trash.empty_btn"))
+        .hexpand(true)
         .css_classes(["destructive-action"])
         .build();
 
+    sidebar_actions.set_homogeneous(true);
     sidebar_actions.append(&restore_all_btn);
     sidebar_actions.append(&empty_btn);
 
@@ -279,8 +281,8 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
         .sidebar(&sidebar_page)
         .content(&content_page)
         .sidebar_width_unit(adw::LengthUnit::Px)
-        .min_sidebar_width(420.0)
-        .max_sidebar_width(420.0)
+        .min_sidebar_width(360.0)
+        .max_sidebar_width(360.0)
         .vexpand(true)
         .hexpand(true)
         .build();
