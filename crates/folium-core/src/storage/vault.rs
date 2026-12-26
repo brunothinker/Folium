@@ -169,12 +169,17 @@ impl Vault {
         }
         write_json_atomic(&self.trash_folders_path(), &trashed_folders)?;
 
-        // Trash notes belonging to removed folders, preserving `folder_id`.
-        for note in self.list_notes()? {
+        // Trash notes belonging to removed folders, preserving `folder_id` and marking origin.
+        for mut note in self.list_notes()? {
             if let Some(ref fid) = note.folder_id
                 && to_remove.contains(fid)
             {
-                let _ = self.trash_note(&note.id, now_unix);
+                let active_path = self.note_path(&note.id);
+                note.deleted_at = Some(now_unix);
+                note.updated_at = now_unix;
+                note.trashed_with_folder = Some(fid.clone());
+                write_json_atomic(&self.trash_note_path(&note.id), &note)?;
+                let _ = fs::remove_file(&active_path);
             }
         }
 
@@ -195,6 +200,7 @@ impl Vault {
         let mut note = self.load_note(id)?;
         note.deleted_at = Some(now_unix);
         note.updated_at = now_unix;
+        note.trashed_with_folder = None;
 
         write_json_atomic(&self.trash_note_path(id), &note)?;
         fs::remove_file(&active_path).map_err(|source| FoliumError::Io {
@@ -219,6 +225,7 @@ impl Vault {
             }
         }
         note.deleted_at = None;
+        note.trashed_with_folder = None;
         note.updated_at = now_unix;
 
         self.save_note(&note)?;
@@ -289,13 +296,14 @@ impl Vault {
         }
         self.save_folders(&active_folders)?;
 
-        // Restore notes belonging to restored folders, preserving `folder_id`.
+        // Restore only notes that were trashed together with the restored folder(s).
         for mut note in self.list_trashed_notes()? {
-            if let Some(ref fid) = note.folder_id
-                && to_restore.contains(fid)
+            if let Some(ref twf) = note.trashed_with_folder
+                && to_restore.contains(twf)
             {
                 let trash_path = self.trash_note_path(&note.id);
                 note.deleted_at = None;
+                note.trashed_with_folder = None;
                 note.updated_at = now_unix;
                 self.save_note(&note)?;
                 if trash_path.exists() {

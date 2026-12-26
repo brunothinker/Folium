@@ -35,6 +35,8 @@ pub struct Note {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<i64>,
+    #[serde(default)]
+    pub trashed_with_folder: Option<String>,
 
     #[serde(default)]
     pub blocks: Vec<Block>,
@@ -56,6 +58,7 @@ impl Note {
             updated_at: now_unix,
             last_accessed_at: Some(now_unix),
             deleted_at: None,
+            trashed_with_folder: None,
             blocks: Vec::new(),
         }
     }
