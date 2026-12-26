@@ -1310,6 +1310,22 @@ pub fn build_editor_view(
         .build();
 
     {
+        let lbl_words = i18n.t("info.words").to_string();
+        let lbl_chars = i18n.t("info.chars").to_string();
+        let lbl_stats = stats_label.clone();
+        let update_stats = move |buf: &gtk4::TextBuffer| {
+            let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            let words = text.split_whitespace().count();
+            let chars = text.chars().count();
+            lbl_stats.set_label(&format!("{words} {lbl_words} • {chars} {lbl_chars}"));
+        };
+        update_stats(&buffer);
+        buffer.connect_changed(move |buf| {
+            update_stats(buf);
+        });
+    }
+
+    {
         let flag_al = Rc::clone(&is_restoring_history);
         let buf_al = buffer.clone();
         buffer.connect_changed(move |_| {
