@@ -46,6 +46,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         config_path,
         vault: initial_vault,
         active_note: None,
+        open_notes: Vec::new(),
+        tabs_cb: Rc::new(RefCell::new(None)),
         current_folder: None,
         selected_folder_id: None,
         hovered_item: None,
@@ -769,12 +771,22 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         let _ = vault.save_note(&note);
                     }
                     st.active_note = Some(note.clone());
+                    if !st.open_notes.iter().any(|(id, _)| id == &note.id) {
+                        st.open_notes.push((note.id.clone(), note.title.clone()));
+                    }
                 }
                 editor_title_entry.set_text(&note.title);
                 editor_buffer.set_text("");
                 stack.set_visible_child_name("editor");
                 content_stack.set_visible_child_name("editor");
+
                 refresh();
+
+                let tabs_cb = state.borrow().tabs_cb.clone();
+
+                if let Some(ref f) = *tabs_cb.borrow() {
+                    f();
+                }
 
                 let row_opt = state.borrow().sidebar_note_rows.get(&note.id).cloned();
                 if let Some(row_n) = row_opt {
@@ -911,6 +923,175 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let refresh = Rc::clone(&refresh_lists_impl);
         let i18n = Rc::clone(&i18n);
         let window_s = window.clone();
+
+        // Rebuild the HeaderBar open-note tabs whenever notes are opened, switched, renamed, or closed.
+        let rebuild_tabs: crate::state::RefreshCallback = Rc::new(RefCell::new(None));
+        {
+            let tabs_bar = editor.tabs_bar.clone();
+            let state_t = Rc::clone(&state);
+            let save_btn_t = editor.save_btn.clone();
+            let title_entry_t = editor.title_entry.clone();
+            let buffer_t = editor.buffer.clone();
+            let stack_t = stack.clone();
+            let content_stack_t = content_stack.clone();
+            let refresh_t = Rc::clone(&refresh_lists_impl);
+            let rebuild_ref = Rc::clone(&rebuild_tabs);
+
+            let f: Rc<dyn Fn()> = Rc::new(move || {
+                while let Some(child) = tabs_bar.first_child() {
+                    tabs_bar.remove(&child);
+                }
+                let (open_list, active_id) = {
+                    let st = state_t.borrow();
+                    (
+                        st.open_notes.clone(),
+                        st.active_note.as_ref().map(|n| n.id.clone()),
+                    )
+                };
+                let tab_count = open_list.len();
+                for (idx, (nid, ntitle)) in open_list.into_iter().enumerate() {
+                    let is_active = active_id.as_deref() == Some(nid.as_str());
+                    let tab_box = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(0)
+                        .css_classes(if is_active {
+                            vec!["folium-tab", "folium-tab-active"]
+                        } else {
+                            vec!["folium-tab"]
+                        })
+                        .build();
+
+                    let label = if ntitle.trim().is_empty() {
+                        "Untitled".to_string()
+                    } else {
+                        ntitle
+                    };
+                    let open_btn = gtk4::Button::builder()
+                        .label(&label)
+                        .hexpand(true)
+                        .halign(gtk4::Align::Start)
+                        .css_classes(["flat", "folium-tab-open"])
+                        .build();
+                    let close_btn = gtk4::Button::builder()
+                        .icon_name("window-close-symbolic")
+                        .css_classes(["flat", "folium-tab-close"])
+                        .build();
+
+                    {
+                        let nid_o = nid.clone();
+                        let st_o = Rc::clone(&state_t);
+                        let sb_o = save_btn_t.clone();
+                        let te_o = title_entry_t.clone();
+                        let buf_o = buffer_t.clone();
+                        let stk_o = stack_t.clone();
+                        let cstk_o = content_stack_t.clone();
+                        let ref_o = Rc::clone(&refresh_t);
+                        let reb_o = Rc::clone(&rebuild_ref);
+                        open_btn.connect_clicked(move |_| {
+                            let already_active = {
+                                let st = st_o.borrow();
+                                st.active_note.as_ref().map(|n| n.id.as_str())
+                                    == Some(nid_o.as_str())
+                            };
+                            if already_active {
+                                return;
+                            }
+                            sb_o.emit_clicked();
+                            let loaded = {
+                                let st = st_o.borrow();
+                                st.vault.as_ref().and_then(|v| v.load_note(&nid_o).ok())
+                            };
+                            if let Some(note) = loaded {
+                                {
+                                    let mut st = st_o.borrow_mut();
+                                    st.active_note = Some(note.clone());
+                                }
+                                te_o.set_text(&note.title);
+                                crate::buffer_adapter::load_blocks_into_buffer(
+                                    &buf_o,
+                                    &note.blocks,
+                                );
+                                stk_o.set_visible_child_name("editor");
+                                cstk_o.set_visible_child_name("editor");
+                                ref_o();
+                                if let Some(ref rf) = *reb_o.borrow() {
+                                    rf();
+                                }
+                            }
+                        });
+                    }
+
+                    {
+                        let nid_c = nid.clone();
+                        let st_c = Rc::clone(&state_t);
+                        let sb_c = save_btn_t.clone();
+                        let te_c = title_entry_t.clone();
+                        let buf_c = buffer_t.clone();
+                        let ref_c = Rc::clone(&refresh_t);
+                        let reb_c = Rc::clone(&rebuild_ref);
+                        close_btn.connect_clicked(move |_| {
+                            let was_active = {
+                                let st = st_c.borrow();
+                                st.active_note.as_ref().map(|n| n.id.as_str())
+                                    == Some(nid_c.as_str())
+                            };
+                            if was_active {
+                                sb_c.emit_clicked();
+                            }
+                            let next_id = {
+                                let mut st = st_c.borrow_mut();
+                                st.open_notes.retain(|(id, _)| id != &nid_c);
+                                if was_active {
+                                    st.active_note = None;
+                                    st.open_notes.last().map(|(id, _)| id.clone())
+                                } else {
+                                    None
+                                }
+                            };
+                            if was_active {
+                                if let Some(next) = next_id {
+                                    let loaded = {
+                                        let st = st_c.borrow();
+                                        st.vault.as_ref().and_then(|v| v.load_note(&next).ok())
+                                    };
+                                    if let Some(note) = loaded {
+                                        st_c.borrow_mut().active_note = Some(note.clone());
+                                        te_c.set_text(&note.title);
+                                        crate::buffer_adapter::load_blocks_into_buffer(
+                                            &buf_c,
+                                            &note.blocks,
+                                        );
+                                    }
+                                } else {
+                                    te_c.set_text("");
+                                    buf_c.set_text("");
+                                }
+                                ref_c();
+                            }
+                            if let Some(ref rf) = *reb_c.borrow() {
+                                rf();
+                            }
+                        });
+                    }
+
+                    tab_box.append(&open_btn);
+                    tab_box.append(&close_btn);
+                    tabs_bar.append(&tab_box);
+                    if idx + 1 < tab_count {
+                        let sep = gtk4::Separator::builder()
+                            .orientation(gtk4::Orientation::Vertical)
+                            .css_classes(["folium-tab-sep"])
+                            .build();
+                        tabs_bar.append(&sep);
+                    }
+                }
+            });
+            let cb = state.borrow().tabs_cb.clone();
+
+            *cb.borrow_mut() = Some(Rc::clone(&f));
+
+            *rebuild_tabs.borrow_mut() = Some(f);
+        }
 
         editor.save_btn.connect_clicked(move |_| {
             let title = editor_title_entry.text().to_string();

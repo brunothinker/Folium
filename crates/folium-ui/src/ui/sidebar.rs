@@ -920,12 +920,22 @@ pub fn populate_tree_level(
                 }
                 st.selected_folder_id = None;
                 st.active_note = Some(opened.clone());
+                if let Some(entry) = st.open_notes.iter_mut().find(|(id, _)| id == &opened.id) {
+                    entry.1 = opened.title.clone();
+                } else {
+                    st.open_notes
+                        .push((opened.id.clone(), opened.title.clone()));
+                }
             }
             title_c.set_text(&opened.title);
             crate::buffer_adapter::load_blocks_into_buffer(&buf_c, &opened.blocks);
             stack_c.set_visible_child_name("editor");
             cs_c.set_visible_child_name("editor");
             if let Some(ref f) = *refresh_c.borrow() {
+                f();
+            }
+            let tabs_cb = state_c.borrow().tabs_cb.clone();
+            if let Some(ref f) = *tabs_cb.borrow() {
                 f();
             }
         });

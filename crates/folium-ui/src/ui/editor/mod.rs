@@ -23,6 +23,7 @@ fn format_tip(label: &str, shortcut: &str) -> String {
 pub struct EditorView {
     pub toolbar: adw::ToolbarView,
     pub title_entry: gtk4::Entry,
+    pub tabs_bar: gtk4::Box,
     pub buffer: gtk4::TextBuffer,
     pub save_btn: gtk4::Button,
     pub auto_save_delay_ms: Rc<RefCell<u64>>,
@@ -62,12 +63,12 @@ pub fn build_editor_view(
 
     let title_entry = gtk4::Entry::builder()
         .placeholder_text(i18n.t("editor.note_title_placeholder"))
-        .width_chars(24)
-        .max_width_chars(48)
-        .xalign(0.5)
+        .width_chars(12)
+        .max_width_chars(20)
+        .xalign(0.0)
         .hexpand(false)
         .visible(true)
-        .css_classes(["title-4", "flat"])
+        .css_classes(["title-4", "folium-title-entry"])
         .build();
 
     let buffer = gtk4::TextBuffer::new(None);
@@ -524,6 +525,9 @@ pub fn build_editor_view(
         let redo_fn = Rc::clone(&do_redo);
         btn_redo.connect_clicked(move |_| redo_fn());
     }
+    // Place note title in the formatting bar before undo/redo to free the HeaderBar for tabs.
+    toolbar_slot.append(&title_entry);
+    toolbar_slot.append(&make_sep());
     toolbar_slot.append(&btn_undo);
     toolbar_slot.append(&btn_redo);
     toolbar_slot.append(&make_sep());
@@ -1237,32 +1241,34 @@ pub fn build_editor_view(
             cur = w.next_sibling();
             children.push(w);
         }
-        // Expected current order (20 widgets):
-        // 0:undo 1:redo 2:sep 3:B 4:I 5:U 6:S 7:sep 8:dec 9:size 10:inc 11:sep
-        // 12:fg 13:bg 14:sep 15:align 16:list 17:sep 18:heading 19:divider (20 widgets)
-        if children.len() == 20 {
+        // Expected current order (22 widgets):
+        // 0:title 1:sep 2:undo 3:redo 4:sep 5:B 6:I 7:U 8:S 9:sep 10:font_dec 11:font_size 12:font_inc 13:sep
+        // 14:fg 15:bg 16:sep 17:align 18:list 19:sep 20:heading 21:divider (22 widgets)
+        if children.len() == 22 {
             let mut order: Vec<gtk4::Widget> = vec![
-                children[0].clone(),  // undo
-                children[1].clone(),  // redo
-                children[2].clone(),  // sep
-                children[18].clone(), // text style (Normal)
+                children[0].clone(),  // title
+                children[1].clone(),  // sep
+                children[2].clone(),  // undo
+                children[3].clone(),  // redo
+                children[4].clone(),  // sep
+                children[20].clone(), // text style (Normal)
                 btn_font_family.upcast(),
-                children[7].clone(),  // sep
-                children[8].clone(),  // font dec
-                children[9].clone(),  // font size
-                children[10].clone(), // font inc
-                children[11].clone(), // sep
-                children[3].clone(),  // B
-                children[4].clone(),  // I
-                children[5].clone(),  // U
-                children[6].clone(),  // S
-                children[12].clone(), // fg
-                children[13].clone(), // bg
-                children[14].clone(), // sep
-                children[15].clone(), // align
-                children[16].clone(), // list
-                children[17].clone(), // sep
-                children[19].clone(), // divider
+                children[9].clone(),  // sep
+                children[10].clone(), // font dec
+                children[11].clone(), // font size
+                children[12].clone(), // font inc
+                children[13].clone(), // sep
+                children[5].clone(),  // B
+                children[6].clone(),  // I
+                children[7].clone(),  // U
+                children[8].clone(),  // S
+                children[14].clone(), // fg
+                children[15].clone(), // bg
+                children[16].clone(), // sep
+                children[17].clone(), // align
+                children[18].clone(), // list
+                children[19].clone(), // sep
+                children[21].clone(), // divider
             ];
             for w in &children {
                 toolbar_slot.remove(w);
@@ -1352,8 +1358,82 @@ pub fn build_editor_view(
     editor_box.append(&status_bar);
 
     let toolbar = adw::ToolbarView::new();
-    let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&title_entry));
+    // Horizontal scrollable tab strip aligned directly next to the sidebar
+    let tabs_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .valign(gtk4::Align::Center)
+        .build();
+    let tabs_scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::External)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
+        .vexpand(true)
+        .valign(gtk4::Align::Fill)
+        .margin_start(0)
+        .margin_end(16)
+        .css_classes(["folium-tabs-scroll"])
+        .child(&tabs_bar)
+        .build();
+    // Map vertical mouse wheel to horizontal scrolling when hovering the tabs area
+    let tab_scroll_ctrl =
+        gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+    let hadj = tabs_scroll.hadjustment();
+    tab_scroll_ctrl.connect_scroll(move |_, _, dy| {
+        let step = dy * 48.0;
+        let max_val = (hadj.upper() - hadj.page_size()).max(hadj.lower());
+        let next = (hadj.value() + step).clamp(hadj.lower(), max_val);
+        hadj.set_value(next);
+        gtk4::glib::Propagation::Stop
+    });
+    tabs_scroll.add_controller(tab_scroll_ctrl);
+
+    // Thin horizontal scrollbar placed strictly BELOW the tabs (never overlapping text)
+    // Only visible when open tabs overflow the available width.
+    let tabs_hscrollbar = gtk4::Scrollbar::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .adjustment(&tabs_scroll.hadjustment())
+        .valign(gtk4::Align::End)
+        .visible(false)
+        .css_classes(["folium-tabs-hscrollbar"])
+        .build();
+    let update_scrollbar_vis = {
+        let sb = tabs_hscrollbar.clone();
+        move |adj: &gtk4::Adjustment| {
+            sb.set_visible(adj.upper() > adj.page_size() + 1.0);
+        }
+    };
+    let hadj_vis = tabs_scroll.hadjustment();
+    update_scrollbar_vis(&hadj_vis);
+    hadj_vis.connect_upper_notify(update_scrollbar_vis.clone());
+    hadj_vis.connect_page_size_notify(update_scrollbar_vis);
+
+    let tabs_area = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .hexpand(true)
+        .valign(gtk4::Align::Fill)
+        .build();
+    tabs_area.append(&tabs_scroll);
+    tabs_area.append(&tabs_hscrollbar);
+
+    let header_inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(0)
+        .hexpand(true)
+        .css_classes(["folium-tabs-header"])
+        .build();
+    header_inner.append(&tabs_area);
+    header_inner.append(
+        &gtk4::WindowControls::builder()
+            .side(gtk4::PackType::End)
+            .valign(gtk4::Align::Center)
+            .margin_end(8)
+            .build(),
+    );
+
+    let header = gtk4::WindowHandle::builder().child(&header_inner).build();
     let save_btn = gtk4::Button::builder()
         .label(i18n.t("editor.save"))
         .css_classes(["suggested-action"])
@@ -1424,6 +1504,7 @@ pub fn build_editor_view(
     EditorView {
         toolbar,
         title_entry,
+        tabs_bar,
         buffer,
         save_btn,
         auto_save_delay_ms,

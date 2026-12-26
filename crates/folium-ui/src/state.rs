@@ -17,6 +17,8 @@ pub struct AppState {
     pub config_path: PathBuf,
     pub vault: Option<Vault>,
     pub active_note: Option<Note>,
+    pub open_notes: Vec<(String, String)>,
+    pub tabs_cb: RefreshCallback,
     pub current_folder: Option<String>,
     pub selected_folder_id: Option<String>,
     pub hovered_item: Option<(bool, String)>,

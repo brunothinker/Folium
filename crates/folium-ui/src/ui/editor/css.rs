@@ -277,6 +277,108 @@ pub fn install_editor_css() {
         
 
 
+
+        .folium-title-entry {
+            background-color: transparent;
+            border: 1px solid alpha(@window_fg_color, 0.14);
+            border-radius: 6px;
+            box-shadow: none;
+            transition: border-color 120ms ease, background-color 120ms ease;
+        }
+        .folium-title-entry:hover {
+            border-color: alpha(@window_fg_color, 0.24);
+            background-color: alpha(@window_fg_color, 0.03);
+        }
+        .folium-title-entry:focus-within {
+            border-color: alpha(@window_fg_color, 0.35);
+            background-color: alpha(@window_fg_color, 0.05);
+        }
+        .folium-tabs-header {
+            background-color: @sidebar_bg_color;
+            box-shadow: inset 0 -1px @borders;
+            min-height: 46px;
+            padding: 0 0 0 4px;
+        }
+        .folium-tabs-hscrollbar {
+            background-color: transparent;
+            border: none;
+            min-height: 2px;
+            margin: -6px 16px 0 0;
+            padding: 6px 0 0 0;
+        }
+        .folium-tabs-hscrollbar trough {
+            background-color: transparent;
+            border: none;
+            min-height: 2px;
+            margin: 0;
+            padding: 0;
+        }
+        .folium-tabs-hscrollbar slider {
+            min-height: 2px;
+            min-width: 24px;
+            border-radius: 2px;
+            border: none;
+            margin: 0;
+            padding: 0;
+            background-color: alpha(@window_fg_color, 0.24);
+        }
+        .folium-tabs-hscrollbar slider:hover {
+            background-color: alpha(@window_fg_color, 0.45);
+        }
+        navigation-split-view > .sidebar-pane {
+            box-shadow: none;
+            border-right: 1px solid @borders;
+        }
+        .folium-tab-sep {
+            background-color: alpha(@window_fg_color, 0.14);
+            min-width: 1px;
+            margin-top: 8px;
+            margin-bottom: 8px;
+        }
+        .folium-tab {
+            border-radius: 7px;
+            padding: 0 4px;
+            min-width: 140px;
+            background-color: transparent;
+            transition: background-color 120ms ease;
+        }
+        .folium-tab:hover {
+            background-color: rgba(255, 255, 255, 0.06);
+        }
+        .folium-tab-active,
+        .folium-tab-active:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+            color: inherit;
+        }
+        .folium-tab button {
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            min-height: 32px;
+            color: inherit;
+        }
+        .folium-tab .folium-tab-open {
+            padding: 0 8px 0 12px;
+            font-weight: 500;
+            font-size: 0.95em;
+        }
+        .folium-tab .folium-tab-close {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0;
+            margin-right: 4px;
+            border-radius: 4px;
+            opacity: 0;
+            transition: opacity 120ms ease;
+        }
+        .folium-tab-active .folium-tab-close,
+        .folium-tab:hover .folium-tab-close {
+            opacity: 0.6;
+        }
+        .folium-tab .folium-tab-close:hover {
+            background-color: transparent;
+            opacity: 1.0;
+        }
 ",
     );
     if let Some(display) = gtk4::gdk::Display::default() {
