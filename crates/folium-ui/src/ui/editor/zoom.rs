@@ -1,0 +1,185 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gtk4::prelude::*;
+
+use crate::buffer_adapter;
+use crate::i18n::I18n;
+
+pub struct ZoomControls {
+    pub page_frame: gtk4::Box,
+    pub zoom_box: gtk4::Box,
+    pub zoom_in_btn: gtk4::Button,
+    pub zoom_out_btn: gtk4::Button,
+    pub zoom_reset_btn: gtk4::Button,
+}
+
+/// Builds the zoom controls box (`-`, reset, `+`) and applies zoom CSS scaling to the editor.
+pub fn build_zoom_controls(
+    buffer: &gtk4::TextBuffer,
+    text_view: &gtk4::TextView,
+    i18n: &I18n,
+) -> ZoomControls {
+    let zoom_pct = Rc::new(RefCell::new(100.0f64));
+    let zoom_css = gtk4::CssProvider::new();
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &zoom_css,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        );
+    }
+
+    let zoom_reset_btn = gtk4::Button::builder()
+        .label("150%")
+        .tooltip_text(i18n.t("editor.zoom_reset"))
+        .css_classes(["flat", "caption", "numeric"])
+        .build();
+
+    let zoom_adj = gtk4::Adjustment::new(150.0, 50.0, 250.0, 10.0, 25.0, 0.0);
+    let zoom_scale = gtk4::Scale::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .adjustment(&zoom_adj)
+        .draw_value(false)
+        .width_request(110)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let page_frame = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .width_request(794)
+        .margin_top(36)
+        .margin_bottom(32)
+        .margin_start(32)
+        .margin_end(32)
+        .css_classes(["folium-page"])
+        .build();
+    page_frame.append(text_view);
+
+    let apply_zoom: Rc<dyn Fn(f64)> = {
+        let zp = Rc::clone(&zoom_pct);
+        let zcss = zoom_css.clone();
+        let zbtn = zoom_reset_btn.clone();
+        let zscale = zoom_scale.clone();
+        let pf = page_frame.clone();
+        let tv = text_view.clone();
+        let zbuf = buffer.clone();
+        Rc::new(move |val: f64| {
+            let clamped = val.clamp(50.0, 250.0).round();
+            *zp.borrow_mut() = clamped;
+            const A4_VIEW_SCALE: f64 = 1.5;
+            let factor = clamped / 100.0;
+            let render_scale = factor * A4_VIEW_SCALE;
+
+            let scaled_width = (794.0 * render_scale).round() as i32;
+            pf.set_width_request(scaled_width);
+
+            let scaled_margin = (56.0 * render_scale).round() as i32;
+            tv.set_top_margin(scaled_margin);
+            tv.set_bottom_margin(scaled_margin);
+            tv.set_left_margin(scaled_margin);
+            tv.set_right_margin(scaled_margin);
+
+            let pt = (12.0 * render_scale).round();
+            zcss.load_from_data(&format!(".folium-page-view {{ font-size: {pt}pt; }}"));
+            buffer_adapter::scale_font_tags(&zbuf, render_scale);
+            let inner_width = (scaled_width - 2 * scaled_margin).max(1);
+            buffer_adapter::sync_divider_widgets(&tv, inner_width);
+
+            zbtn.set_label(&format!("{}%", clamped as i32));
+            if (zscale.value() - clamped).abs() > 0.5 {
+                zscale.set_value(clamped);
+            }
+        })
+    };
+
+    {
+        let tv_sync = text_view.clone();
+        let pf_sync = page_frame.clone();
+        buffer.connect_changed(move |_| {
+            let tv_i = tv_sync.clone();
+            let pf_i = pf_sync.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                let w = pf_i.width_request();
+                let inner = (w - tv_i.left_margin() - tv_i.right_margin()).max(1);
+                buffer_adapter::sync_divider_widgets(&tv_i, inner);
+            });
+        });
+    }
+
+    let zoom_out_btn = gtk4::Button::builder()
+        .icon_name("zoom-out-symbolic")
+        .tooltip_text(i18n.t("editor.zoom_out"))
+        .css_classes(["flat", "circular"])
+        .build();
+    let zoom_in_btn = gtk4::Button::builder()
+        .icon_name("zoom-in-symbolic")
+        .tooltip_text(i18n.t("editor.zoom_in"))
+        .css_classes(["flat", "circular"])
+        .build();
+
+    {
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        zoom_out_btn.connect_clicked(move |_| {
+            let cur = *zp.borrow();
+            az(cur - 10.0);
+        });
+    }
+    {
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        zoom_in_btn.connect_clicked(move |_| {
+            let cur = *zp.borrow();
+            az(cur + 10.0);
+        });
+    }
+    apply_zoom(100.0);
+
+    {
+        let az = Rc::clone(&apply_zoom);
+        zoom_reset_btn.connect_clicked(move |_| az(100.0));
+    }
+    {
+        let az = Rc::clone(&apply_zoom);
+        zoom_scale.connect_value_changed(move |s| az(s.value()));
+    }
+    {
+        let scroll_ctrl =
+            gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+        let az = Rc::clone(&apply_zoom);
+        let zp = Rc::clone(&zoom_pct);
+        scroll_ctrl.connect_scroll(move |ctrl, _, dy| {
+            let state = ctrl.current_event_state();
+            if state.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+                let delta = if dy < 0.0 { 10.0 } else { -10.0 };
+                let cur = *zp.borrow();
+                az(cur + delta);
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        text_view.add_controller(scroll_ctrl);
+    }
+
+    let zoom_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(2)
+        .valign(gtk4::Align::Center)
+        .build();
+    zoom_box.append(&zoom_out_btn);
+    zoom_box.append(&zoom_scale);
+    zoom_box.append(&zoom_in_btn);
+    zoom_box.append(&zoom_reset_btn);
+
+    ZoomControls {
+        page_frame,
+        zoom_box,
+        zoom_in_btn,
+        zoom_out_btn,
+        zoom_reset_btn,
+    }
+}
