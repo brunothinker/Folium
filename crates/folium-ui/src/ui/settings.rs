@@ -64,9 +64,11 @@ use crate::i18n::I18n;
 use crate::shortcuts::format_captured_shortcut;
 use crate::state::AppState;
 use crate::ui::editor::EditorView;
+use crate::ui::sidebar::apply_overlay_split_width;
 
 pub struct SettingsView {
     pub toolbar: adw::ToolbarView,
+    pub split_view: adw::OverlaySplitView,
     pub back_btn: gtk4::Button,
     pub change_vault_btn: gtk4::Button,
     pub vault_path_label: gtk4::Label,
@@ -341,9 +343,7 @@ pub fn build_settings_view(
             let width = row_ref.value().round() as i32;
             let w = width.clamp(240, 480) as f64;
             if let Some(ref s_split) = *split_holder.borrow() {
-                s_split.set_min_sidebar_width(w);
-                s_split.set_max_sidebar_width(w);
-                s_split.set_sidebar_width_fraction(0.0);
+                apply_overlay_split_width(s_split, w as i32);
             }
             apply_w_cb(width);
             let mut s = state_ref.borrow_mut();
@@ -409,9 +409,7 @@ pub fn build_settings_view(
                     apply_size_cb(default_size);
                     let w = default_width as f64;
                     if let Some(ref s_split) = *split_holder.borrow() {
-                        s_split.set_min_sidebar_width(w);
-                        s_split.set_max_sidebar_width(w);
-                        s_split.set_sidebar_width_fraction(0.0);
+                        apply_overlay_split_width(s_split, w as i32);
                     }
                     apply_w_cb(default_width);
 
@@ -1513,6 +1511,7 @@ pub fn build_settings_view(
     toolbar.set_content(Some(&settings_split));
 
     SettingsView {
+        split_view: settings_split,
         toolbar,
         back_btn,
         change_vault_btn,

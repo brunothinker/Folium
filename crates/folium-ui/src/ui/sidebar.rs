@@ -395,7 +395,7 @@ pub fn handle_note_drop(vault: &Vault, payload: &str, target_folder_id: Option<S
     false
 }
 
-fn make_tree_guides(depth: i32) -> gtk4::Box {
+pub fn make_tree_guides(depth: i32) -> gtk4::Box {
     let guides = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(0)
@@ -955,4 +955,22 @@ pub fn populate_tree_level(
 
         list.append(&row);
     }
+}
+
+pub const SIDEBAR_WIDTH_MIN: i32 = 240;
+pub const SIDEBAR_WIDTH_MAX: i32 = 480;
+
+/// Clamps and applies a fixed pixel width to an `OverlaySplitView` sidebar.
+pub fn apply_overlay_split_width(split: &adw::OverlaySplitView, width: i32) {
+    let w = width.clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) as f64;
+    split.set_min_sidebar_width(w);
+    split.set_max_sidebar_width(w);
+    split.set_sidebar_width_fraction(0.0);
+}
+
+/// Clamps and applies a fixed pixel width to a `NavigationSplitView` sidebar.
+pub fn apply_nav_split_width(split: &adw::NavigationSplitView, width: i32) {
+    let w = width.clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX) as f64;
+    split.set_min_sidebar_width(w);
+    split.set_max_sidebar_width(w);
 }

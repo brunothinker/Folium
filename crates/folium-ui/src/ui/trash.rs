@@ -10,6 +10,7 @@ use libadwaita::prelude::*;
 use crate::buffer_adapter;
 use crate::i18n::I18n;
 use crate::state::{AppState, RefreshCallback, now_unix};
+use crate::ui::sidebar::make_tree_guides;
 
 pub struct TrashView {
     pub toolbar: adw::NavigationSplitView,
@@ -19,7 +20,6 @@ pub struct TrashView {
     pub restore_all_btn: gtk4::Button,
     pub empty_btn: gtk4::Button,
     pub close_btn: gtk4::Button,
-    pub settings_btn: gtk4::Button,
     pub preview_stack: gtk4::Stack,
     pub preview_title: gtk4::Label,
     pub preview_meta: gtk4::Label,
@@ -124,11 +124,12 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
 
     let search_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(6)
+        .spacing(4)
+        .margin_top(6)
+        .margin_bottom(6)
         .margin_start(12)
-        .margin_end(12)
-        .margin_top(2)
-        .margin_bottom(8)
+        .margin_end(8)
+        .css_classes(["sidebar-actions"])
         .build();
 
     let search_entry = gtk4::SearchEntry::builder()
@@ -162,28 +163,6 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
         .hexpand(false)
         .build();
 
-    let settings_btn_content = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    settings_btn_content.append(&gtk4::Image::from_icon_name("emblem-system-symbolic"));
-    settings_btn_content.append(&gtk4::Label::new(Some(i18n.t("settings.title"))));
-    let settings_btn = gtk4::Button::builder()
-        .child(&settings_btn_content)
-        .halign(gtk4::Align::Fill)
-        .hexpand(true)
-        .css_classes(["flat"])
-        .margin_start(8)
-        .margin_end(8)
-        .margin_top(6)
-        .margin_bottom(6)
-        .build();
-
-    let sidebar_footer = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .build();
-    sidebar_footer.append(&settings_btn);
-
     let sidebar_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .vexpand(true)
@@ -192,8 +171,6 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
     sidebar_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     sidebar_box.append(&sidebar_actions);
     sidebar_box.append(&list_scroll);
-    sidebar_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    sidebar_box.append(&sidebar_footer);
 
     sidebar_toolbar.set_content(Some(&sidebar_box));
 
@@ -336,7 +313,6 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
         restore_all_btn,
         empty_btn,
         close_btn,
-        settings_btn,
         preview_stack,
         preview_title,
         preview_meta,
@@ -349,7 +325,6 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
 /// Wires search, settings navigation, and preview restore/delete handlers for the trash view.
 pub fn wire_trash_actions(
     trash_view: &TrashView,
-    stack: &gtk4::Stack,
     state: &Rc<RefCell<AppState>>,
     refresh_lists: &RefreshCallback,
     preview_note_id: &Rc<RefCell<Option<String>>>,
@@ -362,12 +337,6 @@ pub fn wire_trash_actions(
             if let Some(ref f) = *rf_c.borrow() {
                 f();
             }
-        });
-    }
-    {
-        let st_k = stack.clone();
-        trash_view.settings_btn.connect_clicked(move |_| {
-            st_k.set_visible_child_name("settings");
         });
     }
     {
@@ -561,27 +530,6 @@ pub fn build_trash_sort_popover(
     sort_btn.set_popover(Some(&trash_sort_popover));
 }
 
-fn make_trash_guides(depth: i32) -> gtk4::Box {
-    let guides = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(0)
-        .build();
-    for _ in 0..depth {
-        let spacer = gtk4::Box::builder().width_request(14).build();
-        let line = gtk4::Separator::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .margin_top(2)
-            .margin_bottom(2)
-            .css_classes(["dim-label"])
-            .build();
-        let tail = gtk4::Box::builder().width_request(10).build();
-        guides.append(&spacer);
-        guides.append(&line);
-        guides.append(&tail);
-    }
-    guides
-}
-
 /// Rebuilds the trash list widget from the vault's trashed folders and notes.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_trash_view(
@@ -636,7 +584,7 @@ pub fn refresh_trash_view(
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(6)
             .build();
-        prefix_box.append(&make_trash_guides(depth));
+        prefix_box.append(&make_tree_guides(depth));
         prefix_box.append(&gtk4::Image::from_icon_name("text-x-generic-symbolic"));
         row.add_prefix(&prefix_box);
 
@@ -848,7 +796,7 @@ pub fn refresh_trash_view(
                 .orientation(gtk4::Orientation::Horizontal)
                 .spacing(6)
                 .build();
-            prefix_box.append(&make_trash_guides(depth));
+            prefix_box.append(&make_tree_guides(depth));
             prefix_box.append(&gtk4::Image::from_icon_name(if is_expanded {
                 "pan-down-symbolic"
             } else {

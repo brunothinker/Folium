@@ -14,7 +14,10 @@ use crate::shortcuts::key_matches_shortcut;
 use crate::state::{AppState, RefreshCallback, now_unix};
 use crate::ui::editor::{build_editor_view, install_editor_css};
 use crate::ui::settings::build_settings_view;
-use crate::ui::sidebar::{handle_note_drop, populate_tree_level, start_inline_rename};
+use crate::ui::sidebar::{
+    apply_nav_split_width, apply_overlay_split_width, handle_note_drop, populate_tree_level,
+    start_inline_rename,
+};
 use crate::ui::trash::{
     build_trash_sort_popover, build_trash_view, refresh_trash_view, wire_trash_actions,
     wire_trash_bulk_actions,
@@ -291,7 +294,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         Rc::new(RefCell::new(HashSet::new()));
     wire_trash_actions(
         &trash_view,
-        &stack,
         &state,
         &refresh_lists,
         &trash_preview_note_id,
@@ -334,22 +336,16 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let settings_holder = Rc::clone(&settings_split_holder);
         let trash_holder = Rc::clone(&trash_split_holder);
         Rc::new(move |width: i32| {
-            let w = width.clamp(240, 480) as f64;
-            split_main.set_min_sidebar_width(w);
-            split_main.set_max_sidebar_width(w);
-            split_main.set_sidebar_width_fraction(0.0);
+            apply_nav_split_width(&split_main, width);
             if let Some(ref t_split) = *trash_holder.borrow() {
-                t_split.set_min_sidebar_width(w);
-                t_split.set_max_sidebar_width(w);
+                apply_nav_split_width(t_split, width);
             }
             if let Some(ref s_split) = *settings_holder.borrow() {
-                s_split.set_min_sidebar_width(w);
-                s_split.set_max_sidebar_width(w);
-                s_split.set_sidebar_width_fraction(0.0);
+                apply_overlay_split_width(s_split, width);
             }
         })
     };
-    apply_sidebar_width(state.borrow().config.sidebar_width);
+    *trash_split_holder.borrow_mut() = Some(trash_view.toolbar.clone());
 
     let settings = build_settings_view(
         &window,
@@ -360,6 +356,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         Rc::clone(&apply_sidebar_width),
     );
     stack.add_named(&trash_view.toolbar, Some("trash"));
+    *settings_split_holder.borrow_mut() = Some(settings.split_view.clone());
+    apply_sidebar_width(state.borrow().config.sidebar_width);
     stack.add_named(&settings.toolbar, Some("settings"));
     window.set_content(Some(&stack));
 
