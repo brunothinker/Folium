@@ -17,8 +17,6 @@ pub struct SettingsView {
     pub toolbar: adw::ToolbarView,
     pub split_view: adw::OverlaySplitView,
     pub back_btn: gtk4::Button,
-    pub change_vault_btn: gtk4::Button,
-    pub vault_path_label: gtk4::Label,
     pub lang_dropdown: gtk4::DropDown,
 }
 
@@ -47,18 +45,9 @@ pub fn build_settings_view(
         .title(i18n.t("settings.active_vault"))
         .subtitle(i18n.t("settings.not_configured"))
         .build();
-    let vault_path_label = gtk4::Label::builder().visible(false).build();
-    {
-        let vr = vault_row.clone();
-        vault_path_label.connect_label_notify(move |lbl| {
-            vr.set_subtitle(&lbl.label());
-        });
+    if let Some(default_path) = folium_core::config::AppConfig::default_vault_path() {
+        vault_row.set_subtitle(&default_path.display().to_string());
     }
-    let change_vault_btn = gtk4::Button::builder()
-        .label(i18n.t("settings.switch_vault"))
-        .valign(gtk4::Align::Center)
-        .build();
-    vault_row.add_suffix(&change_vault_btn);
     vault_group.add(&vault_row);
     general_page.add(&vault_group);
 
@@ -558,8 +547,6 @@ pub fn build_settings_view(
         split_view: settings_split,
         toolbar,
         back_btn,
-        change_vault_btn,
-        vault_path_label,
         lang_dropdown,
     }
 }

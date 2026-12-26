@@ -39,7 +39,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     };
     adw::StyleManager::default().set_color_scheme(adw_scheme);
     let i18n = Rc::new(I18n::load(&config.language));
-    let initial_vault = config.vault_path.as_ref().and_then(|p| Vault::open(p).ok());
+    let initial_vault = AppConfig::default_vault_path()
+        .and_then(|p| {
+            let _ = std::fs::create_dir_all(&p);
+            Vault::open(&p).ok()
+        });
 
     let state = Rc::new(RefCell::new(AppState {
         config,
@@ -142,13 +146,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .margin_start(14)
         .build();
-    let sidebar_switch_vault_btn = gtk4::Button::builder()
-        .icon_name("pan-down-symbolic")
-        .tooltip_text(i18n.t("home.switch_vault"))
-        .css_classes(["flat", "circular"])
-        .build();
     sidebar_header.pack_start(&sidebar_vault_name_label);
-    sidebar_header.pack_end(&sidebar_switch_vault_btn);
     sidebar_toolbar.add_top_bar(&sidebar_header);
 
     let sidebar_actions_row = gtk4::Box::builder()
@@ -381,8 +379,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let stack = stack.clone();
         let editor_title_entry = editor.title_entry.clone();
         let editor_buffer = editor.buffer.clone();
-        let vault_path_label = settings.vault_path_label.clone();
-        let sidebar_vault_name_label = sidebar_vault_name_label.clone();
         let window = window.clone();
 
         Rc::new(move || {
@@ -398,15 +394,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 st.sidebar_folder_rows.clear();
             }
 
-            let (notes, folders, active_id, current_folder, vault_name, expanded, i18n) = {
+            let (notes, folders, active_id, _current_folder, expanded, i18n) = {
                 let st = state.borrow();
-                let mut v_name = st.i18n.t("app.title").to_string();
-                if let Some(ref p) = st.config.vault_path {
-                    vault_path_label.set_label(&p.display().to_string());
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                        v_name = name.to_string();
-                    }
-                }
                 let mut notes = st
                     .vault
                     .as_ref()
@@ -465,15 +454,10 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     folders,
                     active,
                     cur_folder,
-                    v_name,
                     expanded,
                     Rc::clone(&st.i18n),
                 )
             };
-
-            if current_folder.is_none() {
-                sidebar_vault_name_label.set_label(&vault_name);
-            }
 
             refresh_trash_view(
                 &trash_list,
@@ -603,45 +587,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         );
     }
 
-    let open_vault_and_go_home: Rc<dyn Fn(PathBuf)> = {
-        let state = Rc::clone(&state);
-        let stack = stack.clone();
-        let refresh = Rc::clone(&refresh_lists_impl);
-
-        Rc::new(move |path: PathBuf| {
-            let mut st = state.borrow_mut();
-            let config_path = st.config_path.clone();
-            if st.config.set_vault(path.clone(), &config_path).is_ok()
-                && let Ok(vault) = Vault::open(&path)
-            {
-                st.vault = Some(vault);
-                st.current_folder = None;
-            }
-            drop(st);
-            refresh();
-            stack.set_visible_child_name("editor");
-        })
-    };
-
-    let prompt_folder_dialog: Rc<dyn Fn()> = {
-        let window = window.clone();
-        let open_vault = Rc::clone(&open_vault_and_go_home);
-        let i18n = Rc::clone(&i18n);
-        Rc::new(move || {
-            let dialog = gtk4::FileDialog::builder()
-                .title(i18n.t("dialog.select_vault"))
-                .build();
-            let open_vault = Rc::clone(&open_vault);
-            dialog.select_folder(Some(&window), None::<&gtk4::gio::Cancellable>, move |res| {
-                if let Ok(file) = res
-                    && let Some(path) = file.path()
-                {
-                    open_vault(path);
-                }
-            });
-        })
-    };
-
     {
         let drop = gtk4::DropTarget::new(gtk4::glib::Type::STRING, gtk4::gdk::DragAction::MOVE);
         let state_z = Rc::clone(&state);
@@ -686,22 +631,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         });
     }
     {
-        let open_vault = Rc::clone(&open_vault_and_go_home);
-        ob_default_btn.connect_clicked(move |_| {
-            if let Some(path) = AppConfig::default_vault_path() {
-                open_vault(path);
-            }
-        });
-    }
-    {
-        let prompt = Rc::clone(&prompt_folder_dialog);
-        ob_choose_btn.connect_clicked(move |_| prompt());
-    }
-    {
-        let prompt = Rc::clone(&prompt_folder_dialog);
-        settings.change_vault_btn.connect_clicked(move |_| prompt());
-    }
-    {
         let stack = stack.clone();
         let refresh = Rc::clone(&refresh_lists_impl);
         let state_back = Rc::clone(&state);
@@ -739,10 +668,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 }
             }
         });
-    }
-    {
-        let prompt = Rc::clone(&prompt_folder_dialog);
-        sidebar_switch_vault_btn.connect_clicked(move |_| prompt());
     }
     {
         let stack = stack.clone();
