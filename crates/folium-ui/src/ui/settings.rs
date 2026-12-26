@@ -181,7 +181,7 @@ pub fn build_settings_view(
     sidebar_group.add(&sidebar_size_row);
 
     let width_adj = gtk4::Adjustment::builder()
-        .lower(240.0)
+        .lower(300.0)
         .upper(480.0)
         .step_increment(10.0)
         .page_increment(20.0)
@@ -366,10 +366,10 @@ pub fn build_settings_view(
     sidebar_header.pack_start(&sidebar_title);
     let close_content = adw::ButtonContent::builder()
         .icon_name("go-previous-symbolic")
-        .label(i18n.t("settings.close"))
+        .label(i18n.t("common.close"))
         .build();
     back_btn.set_child(Some(&close_content));
-    back_btn.set_tooltip_text(Some(i18n.t("settings.close")));
+    back_btn.set_tooltip_text(Some(i18n.t("common.close")));
     back_btn.remove_css_class("flat");
     back_btn.remove_css_class("circular");
     back_btn.add_css_class("raised");

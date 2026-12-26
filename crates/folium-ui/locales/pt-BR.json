@@ -34,7 +34,6 @@
   "sidebar.trash": "Lixeira",
   "trash.title": "Lixeira",
   "trash.empty_btn": "Esvaziar lixeira",
-  "trash.close": "Fechar lixeira",
   "trash.restore": "Restaurar",
   "trash.delete_perm": "Excluir permanentemente",
   "trash.empty_title": "A lixeira está vazia",
@@ -185,7 +184,6 @@
   "settings.sidebar_size_medium": "Médio",
   "settings.search_placeholder": "Buscar configurações...",
   "settings.github_repo": "Repositório no GitHub",
-  "settings.close": "Fechar configurações",
   "settings.sidebar_width_title": "Largura da sidebar",
   "settings.sidebar_width_subtitle": "Ajusta a largura da sidebar em pixels (aplica na Home, Lixeira e Configurações).",
   "settings.sidebar_width_apply": "Aplicar",
@@ -193,5 +191,6 @@
   "settings.sidebar_restore_default_subtitle": "Redefine o tamanho dos ícones para Médio e a largura da sidebar para 360px.",
   "settings.sidebar_restore_confirm_title": "Restaurar padrão da sidebar?",
   "settings.sidebar_restore_confirm_body": "Isso vai redefinir o tamanho dos ícones e botões para Médio e a largura da sidebar para 360px.",
-  "settings.sidebar_restore_cancel": "Cancelar"
+  "settings.sidebar_restore_cancel": "Cancelar",
+  "common.close": "Fechar"
 }

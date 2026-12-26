@@ -967,7 +967,7 @@ pub fn populate_tree_level(
     }
 }
 
-pub const SIDEBAR_WIDTH_MIN: i32 = 240;
+pub const SIDEBAR_WIDTH_MIN: i32 = 300;
 pub const SIDEBAR_WIDTH_MAX: i32 = 480;
 
 /// Clamps and applies a fixed pixel width to an `OverlaySplitView` sidebar.

@@ -1,4 +1,4 @@
-pub const MIN_SIDEBAR_WIDTH: i32 = 240;
+pub const MIN_SIDEBAR_WIDTH: i32 = 300;
 pub const MAX_SIDEBAR_WIDTH: i32 = 480;
 pub const DEFAULT_SIDEBAR_WIDTH: i32 = 360;
 
@@ -326,7 +326,7 @@ impl AppConfig {
         sidebar_width: i32,
         path: &std::path::Path,
     ) -> Result<(), FoliumError> {
-        self.sidebar_width = sidebar_width.clamp(240, 480);
+        self.sidebar_width = sidebar_width.clamp(300, 480);
         self.save_to(path)
     }
 }

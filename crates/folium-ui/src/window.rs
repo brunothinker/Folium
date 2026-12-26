@@ -969,9 +969,15 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     let open_btn = gtk4::Button::builder()
                         .label(&label)
                         .hexpand(true)
-                        .halign(gtk4::Align::Start)
+                        .halign(gtk4::Align::Fill)
                         .css_classes(["flat", "folium-tab-open"])
                         .build();
+                    if let Some(lbl) = open_btn
+                        .child()
+                        .and_then(|w| w.downcast::<gtk4::Label>().ok())
+                    {
+                        lbl.set_xalign(0.0);
+                    }
                     let close_btn = gtk4::Button::builder()
                         .icon_name("window-close-symbolic")
                         .css_classes(["flat", "folium-tab-close"])

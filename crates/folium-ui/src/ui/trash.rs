@@ -100,7 +100,7 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
             .pixel_size(14)
             .build(),
     );
-    close_btn_box.append(&gtk4::Label::new(Some(i18n.t("trash.close"))));
+    close_btn_box.append(&gtk4::Label::new(Some(i18n.t("common.close"))));
     let close_btn = gtk4::Button::builder()
         .child(&close_btn_box)
         .valign(gtk4::Align::Center)

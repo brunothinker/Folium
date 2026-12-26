@@ -34,7 +34,6 @@
   "sidebar.trash": "Trash",
   "trash.title": "Trash",
   "trash.empty_btn": "Empty Trash",
-  "trash.close": "Close trash",
   "trash.restore": "Restore",
   "trash.delete_perm": "Delete permanently",
   "trash.empty_title": "Trash is empty",
@@ -185,7 +184,6 @@
   "settings.sidebar_size_medium": "Medium",
   "settings.search_placeholder": "Search settings...",
   "settings.github_repo": "GitHub Repository",
-  "settings.close": "Close settings",
   "settings.sidebar_width_title": "Sidebar width",
   "settings.sidebar_width_subtitle": "Adjust the width of the sidebar in pixels (applies to Home, Trash, and Settings).",
   "settings.sidebar_width_apply": "Apply",
@@ -193,5 +191,6 @@
   "settings.sidebar_restore_default_subtitle": "Reset icon scale to Medium and sidebar width to 360px.",
   "settings.sidebar_restore_confirm_title": "Restore default sidebar?",
   "settings.sidebar_restore_confirm_body": "This will reset icon and button size to Medium and sidebar width to 360px.",
-  "settings.sidebar_restore_cancel": "Cancel"
+  "settings.sidebar_restore_cancel": "Cancel",
+  "common.close": "Close"
 }
