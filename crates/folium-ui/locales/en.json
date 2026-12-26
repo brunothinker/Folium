@@ -189,5 +189,8 @@
   "settings.sidebar_restore_confirm_title": "Restore default sidebar?",
   "settings.sidebar_restore_confirm_body": "This will reset icon and button size to Medium and sidebar width to 360px.",
   "settings.sidebar_restore_cancel": "Cancel",
-  "common.close": "Close"
+  "common.close": "Close",
+  "ctx.copy": "Copy",
+  "ctx.paste": "Paste",
+  "ctx.duplicate": "Duplicate"
 }

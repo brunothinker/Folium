@@ -12,6 +12,24 @@ use crate::i18n::I18n;
 pub type RefreshCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 /// Shared mutable UI state holding config, active vault, tree state, and active note.
+
+#[derive(Clone, Debug)]
+pub enum SidebarAction {
+    Move {
+        moves: Vec<(String, Option<String>, Option<String>)>,
+    },
+    TrashNote {
+        note_id: String,
+    },
+    TrashFolder {
+        folder_id: String,
+    },
+    Create {
+        note_ids: Vec<String>,
+        folder_ids: Vec<String>,
+    },
+}
+
 pub struct AppState {
     pub config: AppConfig,
     pub config_path: PathBuf,
@@ -25,6 +43,13 @@ pub struct AppState {
     pub expanded_folders: HashSet<String>,
     pub sidebar_note_rows: HashMap<String, adw::ActionRow>,
     pub sidebar_folder_rows: HashMap<String, adw::ActionRow>,
+    pub selected_items: HashSet<String>,
+    pub selection_anchor: Option<String>,
+    pub visible_order: Vec<String>,
+    pub clipboard_items: Vec<String>,
+    pub undo_stack: Vec<SidebarAction>,
+    pub redo_stack: Vec<SidebarAction>,
+    pub pointer_in_sidebar: bool,
     pub i18n: Rc<I18n>,
 }
 

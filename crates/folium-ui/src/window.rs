@@ -58,6 +58,13 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         expanded_folders: HashSet::new(),
         sidebar_note_rows: HashMap::new(),
         sidebar_folder_rows: HashMap::new(),
+        selected_items: HashSet::new(),
+        selection_anchor: None,
+        visible_order: Vec::new(),
+        clipboard_items: Vec::new(),
+        undo_stack: Vec::new(),
+        redo_stack: Vec::new(),
+        pointer_in_sidebar: false,
         i18n: Rc::clone(&i18n),
     }));
 
@@ -256,6 +263,18 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     sidebar_content_box.append(&sidebar_trash_btn);
     sidebar_content_box.append(&sidebar_scroll);
     sidebar_content_box.add_css_class("folium-sidebar");
+    {
+        let motion = gtk4::EventControllerMotion::new();
+        let st_enter = Rc::clone(&state);
+        motion.connect_enter(move |_, _, _| {
+            st_enter.borrow_mut().pointer_in_sidebar = true;
+        });
+        let st_leave = Rc::clone(&state);
+        motion.connect_leave(move |_| {
+            st_leave.borrow_mut().pointer_in_sidebar = false;
+        });
+        sidebar_content_box.add_controller(motion);
+    }
     sidebar_content_box.append(&sidebar_footer);
     sidebar_toolbar.set_content(Some(&sidebar_content_box));
 
@@ -392,6 +411,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let mut st = state.borrow_mut();
                 st.sidebar_note_rows.clear();
                 st.sidebar_folder_rows.clear();
+                st.visible_order.clear();
             }
 
             let (notes, folders, active_id, _current_folder, expanded, i18n) = {
@@ -687,7 +707,27 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
 
         Rc::new(move |is_note: bool| {
             if is_note {
-                let default_name = i18n.t("editor.untitled_note").to_string();
+                let base_name = i18n.t("editor.untitled_note").to_string();
+                let default_name = {
+                    let st = state.borrow();
+                    if let Some(ref vault) = st.vault {
+                        let existing: Vec<String> = vault
+                            .list_notes()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|n| n.folder_id == st.current_folder)
+                            .map(|n| n.title)
+                            .collect();
+                        crate::ui::sidebar::unique_name(
+                            &existing,
+                            &base_name,
+                            false,
+                            st.config.language.starts_with("pt"),
+                        )
+                    } else {
+                        base_name
+                    }
+                };
                 let mut note = Note::new(&default_name, now_unix());
                 {
                     let mut st = state.borrow_mut();
@@ -757,7 +797,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let created_folder = {
                     let st = state.borrow();
                     st.vault.as_ref().and_then(|v| {
-                        v.create_folder(&default_name, st.current_folder.clone(), now_unix())
+                        let existing: Vec<String> = v
+                            .load_folders()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|f| f.parent_id == st.current_folder)
+                            .map(|f| f.name)
+                            .collect();
+                        let unique = crate::ui::sidebar::unique_name(
+                            &existing,
+                            &default_name,
+                            false,
+                            st.config.language.starts_with("pt"),
+                        );
+                        v.create_folder(&unique, st.current_folder.clone(), now_unix())
                             .ok()
                     })
                 };
@@ -1076,6 +1129,51 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 .map(|w| w.is::<gtk4::Entry>() || w.is::<gtk4::TextView>())
                 .unwrap_or(false);
 
+            let pointer_in_sidebar = state_k.borrow().pointer_in_sidebar;
+            if (!in_text_input || pointer_in_sidebar)
+                && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+            {
+                let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+                if (key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z) && !shift {
+                    if crate::ui::sidebar::undo_sidebar_action(&state_k) {
+                        refresh_k();
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                }
+                if key == gtk4::gdk::Key::y
+                    || key == gtk4::gdk::Key::Y
+                    || ((key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z) && shift)
+                {
+                    if crate::ui::sidebar::redo_sidebar_action(&state_k) {
+                        refresh_k();
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                }
+            }
+
+            if !in_text_input && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+                if key == gtk4::gdk::Key::c || key == gtk4::gdk::Key::C {
+                    crate::ui::sidebar::copy_selected_items(&state_k);
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gtk4::gdk::Key::v || key == gtk4::gdk::Key::V {
+                    let (items, target) = {
+                        let st = state_k.borrow();
+                        (st.clipboard_items.clone(), st.selected_folder_id.clone().or_else(|| st.current_folder.clone()))
+                    };
+                    if crate::ui::sidebar::paste_items_into(&state_k, &items, target) {
+                        refresh_k();
+                    }
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gtk4::gdk::Key::d || key == gtk4::gdk::Key::D {
+                    if crate::ui::sidebar::duplicate_selected_items(&state_k) {
+                        refresh_k();
+                    }
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+
             if key == gtk4::gdk::Key::Escape {
                 if matches!(
                     stack_k.visible_child_name().as_deref(),
@@ -1175,7 +1273,12 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     Some((false, fid)) => {
                         let mut st = state_k.borrow_mut();
                         if let Some(ref vault) = st.vault {
-                            let _ = vault.delete_folder(&fid, now_unix());
+                            if vault.delete_folder(&fid, now_unix()).is_ok() {
+                                st.undo_stack.push(crate::state::SidebarAction::TrashFolder {
+                                    folder_id: fid.clone(),
+                                });
+                                st.redo_stack.clear();
+                            }
                         }
                         if st.current_folder.as_deref() == Some(fid.as_str()) {
                             st.current_folder = None;
@@ -1215,7 +1318,12 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                             }
                         }
                         if let Some(ref vault) = st.vault {
-                            let _ = vault.trash_note(&nid, now_unix());
+                            if vault.trash_note(&nid, now_unix()).is_ok() {
+                                st.undo_stack.push(crate::state::SidebarAction::TrashNote {
+                                    note_id: nid.clone(),
+                                });
+                                st.redo_stack.clear();
+                            }
                         }
                         let cleared_active =
                             st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str());

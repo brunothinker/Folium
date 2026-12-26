@@ -189,5 +189,8 @@
   "settings.sidebar_restore_confirm_title": "Restaurar padrão da sidebar?",
   "settings.sidebar_restore_confirm_body": "Isso vai redefinir o tamanho dos ícones e botões para Médio e a largura da sidebar para 360px.",
   "settings.sidebar_restore_cancel": "Cancelar",
-  "common.close": "Fechar"
+  "common.close": "Fechar",
+  "ctx.copy": "Copiar",
+  "ctx.paste": "Colar",
+  "ctx.duplicate": "Duplicar"
 }
