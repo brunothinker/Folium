@@ -76,9 +76,21 @@ pub fn key_matches_shortcut(key: gdk::Key, mods: gdk::ModifierType, shortcut: &s
         return false;
     };
 
-    name.eq_ignore_ascii_case(key_part)
-        || (key_part.eq_ignore_ascii_case("delete") && name.eq_ignore_ascii_case("Delete"))
-        || (key_part.eq_ignore_ascii_case("del") && name.eq_ignore_ascii_case("Delete"))
+    let key_lower = key_part.to_ascii_lowercase();
+    let name_lower = name.to_ascii_lowercase();
+
+    match key_lower.as_str() {
+        "=" | "equal" | "+" | "plus" => {
+            matches!(
+                name_lower.as_str(),
+                "equal" | "kp_equal" | "plus" | "kp_add"
+            )
+        }
+        "-" | "minus" => matches!(name_lower.as_str(), "minus" | "kp_subtract"),
+        "0" => matches!(name_lower.as_str(), "0" | "kp_0"),
+        "delete" | "del" => name_lower == "delete",
+        _ => name_lower == key_lower,
+    }
 }
 
 /// Normalizes a shortcut expression for duplicate/conflict comparison.
