@@ -302,28 +302,32 @@ pub fn install_editor_css() {
         .folium-tabs-hscrollbar {
             background-color: transparent;
             border: none;
-            min-height: 2px;
-            margin: -6px 16px 0 0;
-            padding: 6px 0 0 0;
+            min-height: 6px;
+            margin: 0 16px 0 0;
+            padding: 2px 0;
         }
         .folium-tabs-hscrollbar trough {
             background-color: transparent;
+            border-radius: 99px;
             border: none;
-            min-height: 2px;
+            min-height: 4px;
             margin: 0;
             padding: 0;
         }
         .folium-tabs-hscrollbar slider {
-            min-height: 2px;
-            min-width: 24px;
-            border-radius: 2px;
+            min-height: 4px;
+            min-width: 28px;
+            border-radius: 99px;
             border: none;
             margin: 0;
             padding: 0;
-            background-color: alpha(@window_fg_color, 0.24);
+            background-color: alpha(@window_fg_color, 0.28);
+            transition: background-color 120ms ease, min-height 120ms ease;
         }
+        .folium-tabs-hscrollbar:hover slider,
         .folium-tabs-hscrollbar slider:hover {
-            background-color: alpha(@window_fg_color, 0.45);
+            min-height: 5px;
+            background-color: alpha(@window_fg_color, 0.50);
         }
         navigation-split-view > .sidebar-pane {
             box-shadow: none;
