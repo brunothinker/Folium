@@ -131,7 +131,7 @@ Regras que precisam continuar valendo:
 <details>
 <summary><code>src/window.rs</code>: monta a janela e liga tudo</summary>
  
-- Cria as telas, as abas de notas abertas, a busca e a ordenação.
+- Cria as telas, as abas de notas abertas (voltando para `welcome` ao fechar ou excluir a última), a busca e a ordenação.
 - Define `save_active`, a criação de notas e pastas e os atalhos globais.
 - Abre sempre o cofre padrão; `vault_path` da configuração não é usado.
 - A tela de boas-vindas existe, mas os botões dela não têm ação.
@@ -142,7 +142,7 @@ Regras que precisam continuar valendo:
 <summary><code>src/state.rs</code>: estado compartilhado da interface</summary>
  
 - `AppState`: configuração, cofre, nota ativa, abas, seleção e área de transferência.
-- `SidebarAction`: histórico de desfazer e refazer da barra lateral.
+- `SidebarAction`: histórico de desfazer e refazer da barra lateral (incluindo exclusão em lote via `TrashBatch`).
 - `flush_active_note` e `now_unix`.
  
 </details>
@@ -190,7 +190,7 @@ Regras que precisam continuar valendo:
  
 - `populate_tree_level`: desenha a árvore, menus de contexto e arrastar e soltar.
 - Copiar, colar, duplicar, desfazer e refazer.
-- Renomear na própria linha e janela de informações da nota.
+- Renomear na própria linha (via `gtk4::Stack` dentro do `prefix_box`, mantendo guias, ícone e timestamp fixos) e janela de informações da nota.
  
 </details>
  

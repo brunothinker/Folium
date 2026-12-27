@@ -200,3 +200,49 @@ fn pasted_folder_can_be_undone() {
     assert!(undo_sidebar_action(&fx.state));
     assert_eq!(fx.vault.load_folders().unwrap(), vec![a]);
 }
+
+#[test]
+fn duplicated_note_can_be_undone_and_redone() {
+    let f = Fixture::new();
+    let note = f.note("Original");
+    let key = format!("note:{}", note.id);
+    f.state.borrow_mut().selected_items.insert(key);
+
+    assert!(duplicate_selected_items(&f.state));
+    assert_eq!(f.vault.list_notes().unwrap().len(), 2);
+
+    assert!(undo_sidebar_action(&f.state));
+    assert_eq!(f.vault.list_notes().unwrap().len(), 1);
+
+    assert!(redo_sidebar_action(&f.state));
+    assert_eq!(f.vault.list_notes().unwrap().len(), 2);
+}
+
+#[test]
+fn trash_batch_can_be_undone_and_redone() {
+    let f = Fixture::new();
+    let folder = f.folder("Batch Folder", None);
+    let note = f.note("Batch Note");
+    let now = now_unix();
+
+    f.vault.delete_folder(&folder.id, now).unwrap();
+    f.vault.trash_note(&note.id, now).unwrap();
+    push_undo(
+        &f.state,
+        crate::state::SidebarAction::TrashBatch {
+            note_ids: vec![note.id.clone()],
+            folder_ids: vec![folder.id.clone()],
+        },
+    );
+
+    assert!(f.vault.load_folders().unwrap().is_empty());
+    assert!(f.vault.list_notes().unwrap().is_empty());
+
+    assert!(undo_sidebar_action(&f.state));
+    assert_eq!(f.vault.load_folders().unwrap().len(), 1);
+    assert_eq!(f.vault.list_notes().unwrap().len(), 1);
+
+    assert!(redo_sidebar_action(&f.state));
+    assert!(f.vault.load_folders().unwrap().is_empty());
+    assert!(f.vault.list_notes().unwrap().is_empty());
+}
