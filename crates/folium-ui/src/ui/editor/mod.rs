@@ -160,6 +160,12 @@ pub fn build_editor_view(
         let pop_c = link_popover.clone();
         let url_ref = Rc::clone(&active_link_url);
         click.connect_pressed(move |_, _, x, y| {
+            if let Some(picked) = tv_c.pick(x, y, gtk4::PickFlags::DEFAULT)
+                && picked != tv_c.clone().upcast::<gtk4::Widget>()
+            {
+                return;
+            }
+            buffer_adapter::table::clear_cell_range_selection();
             if let Some(ref f) = *cf_c.borrow() {
                 f();
             }
@@ -295,7 +301,7 @@ pub fn build_editor_view(
                     tv.queue_draw();
                 }
             }
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         })
     };
 
@@ -351,7 +357,7 @@ pub fn build_editor_view(
                     tv.queue_draw();
                 }
             }
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         })
     };
 
@@ -422,6 +428,12 @@ pub fn build_editor_view(
     {
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        {
+            let tv_f = text_view.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                tv_f.grab_focus();
+            });
+        }
         let undo_fn = Rc::clone(&do_undo);
         let redo_fn = Rc::clone(&do_redo);
         let buf_clip = buffer.clone();
@@ -432,6 +444,25 @@ pub fn build_editor_view(
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+            if ctrl
+                && !shift
+                && let Some(name) = key.name()
+            {
+                if name.eq_ignore_ascii_case("c")
+                    && buffer_adapter::table::copy_selected_cells(false)
+                {
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if name.eq_ignore_ascii_case("x")
+                    && buffer_adapter::table::copy_selected_cells(true)
+                {
+                    rec_clip();
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+            if !tv_clip.is_focus() {
+                return gtk4::glib::Propagation::Proceed;
+            }
             if matches!(key, gtk4::gdk::Key::BackSpace | gtk4::gdk::Key::Delete) {
                 let cursor_iter = buf_clip.iter_at_offset(buf_clip.cursor_position());
                 let cur_line = cursor_iter.line();
@@ -505,7 +536,8 @@ pub fn build_editor_view(
                     .map(|n| n.eq_ignore_ascii_case("z"))
                     .unwrap_or(false)
             {
-                undo_fn();
+                let f = Rc::clone(&undo_fn);
+                gtk4::glib::idle_add_local_once(move || f());
                 return gtk4::glib::Propagation::Stop;
             }
             if ctrl
@@ -521,7 +553,8 @@ pub fn build_editor_view(
                             .map(|n| n.eq_ignore_ascii_case("z"))
                             .unwrap_or(false)))
             {
-                redo_fn();
+                let f = Rc::clone(&redo_fn);
+                gtk4::glib::idle_add_local_once(move || f());
                 return gtk4::glib::Propagation::Stop;
             }
             if ctrl
@@ -534,7 +567,7 @@ pub fn build_editor_view(
             {
                 if let Some((plain, blocks)) = buffer_adapter::extract_selection_blocks(&buf_clip) {
                     tv_clip.clipboard().set_text(&plain);
-                    *rich_clip.borrow_mut() = Some((plain, blocks));
+                    buffer_adapter::set_shared_rich_clipboard(plain.clone(), blocks);
                 }
                 return gtk4::glib::Propagation::Stop;
             }
@@ -548,7 +581,7 @@ pub fn build_editor_view(
             {
                 if let Some((plain, blocks)) = buffer_adapter::extract_selection_blocks(&buf_clip) {
                     tv_clip.clipboard().set_text(&plain);
-                    *rich_clip.borrow_mut() = Some((plain, blocks));
+                    buffer_adapter::set_shared_rich_clipboard(plain.clone(), blocks);
                     if let Some((mut s, mut e)) = buf_clip.selection_bounds() {
                         buf_clip.begin_user_action();
                         buf_clip.delete(&mut s, &mut e);
@@ -575,11 +608,14 @@ pub fn build_editor_view(
                     .read_text_async(None::<&gtk4::gio::Cancellable>, move |res| {
                         if let Ok(Some(text)) = res {
                             let text_str = text.to_string();
-                            let rich_match = rich_p
-                                .borrow()
-                                .as_ref()
-                                .filter(|(plain, _)| plain == &text_str)
-                                .map(|(_, blocks)| blocks.clone());
+                            let rich_match = buffer_adapter::get_shared_rich_clipboard(&text_str)
+                                .or_else(|| {
+                                    rich_p
+                                        .borrow()
+                                        .as_ref()
+                                        .filter(|(plain, _)| plain == &text_str)
+                                        .map(|(_, blocks)| blocks.clone())
+                                });
 
                             if let Some(blocks) = rich_match {
                                 *flag_p.borrow_mut() = true;
@@ -670,6 +706,12 @@ pub fn build_editor_view(
                     btn.remove_css_class("toolbar-active");
                 }
             }
+            buffer_adapter::table::set_active_cell_format(
+                fmt.bold,
+                fmt.italic,
+                fmt.underline,
+                fmt.strikethrough,
+            );
             if let Some(ref sync_colors) = *color_sync_slot.borrow() {
                 sync_colors();
             }
@@ -703,13 +745,13 @@ pub fn build_editor_view(
                     "strikethrough" => fmt.strikethrough,
                     _ => false,
                 };
-                let next = buffer_adapter::toggle_inline_tag_state(&buf, tag_s, cur);
+                let next = buffer_adapter::table::toggle_tag_on_targets(&buf, tag_s, cur);
                 fmt.set_tag(tag_s, next);
             }
             *ov.borrow_mut() = true;
             sync();
             rec();
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         });
     }
     let format_btns = inline_btns.clone();
@@ -862,7 +904,9 @@ pub fn build_editor_view(
                 let prev = *orig.borrow();
                 *sz.borrow_mut() = prev;
                 lbl.set_label(&format_font_size(prev));
-                buffer_adapter::apply_font_size(&buf, prev);
+                for tb in &buffer_adapter::table::target_buffers(&buf) {
+                    buffer_adapter::apply_font_size(tb, prev);
+                }
             }
         });
     }
@@ -883,7 +927,9 @@ pub fn build_editor_view(
             let lbl = font_size_label.clone();
             motion.connect_enter(move |_, _, _| {
                 lbl.set_label(&format_font_size(pts));
-                buffer_adapter::apply_font_size(&buf, pts);
+                for tb in &buffer_adapter::table::target_buffers(&buf) {
+                    buffer_adapter::apply_font_size(tb, pts);
+                }
             });
         }
         item.add_controller(motion);
@@ -903,7 +949,9 @@ pub fn build_editor_view(
             af.borrow_mut().font_size = pts;
             *ov.borrow_mut() = true;
             lbl.set_label(&format_font_size(pts));
-            buffer_adapter::apply_font_size(&buf, pts);
+            for tb in &buffer_adapter::table::target_buffers(&buf) {
+                buffer_adapter::apply_font_size(tb, pts);
+            }
             rec();
             let p = pop.clone();
             let t = tv.clone();
@@ -940,9 +988,11 @@ pub fn build_editor_view(
             af.borrow_mut().font_size = next_sz;
             *ov.borrow_mut() = true;
             lbl.set_label(&format_font_size(next_sz));
-            buffer_adapter::apply_font_size(&buf, next_sz);
+            for tb in &buffer_adapter::table::target_buffers(&buf) {
+                buffer_adapter::apply_font_size(tb, next_sz);
+            }
             rec();
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         });
     }
     {
@@ -961,9 +1011,11 @@ pub fn build_editor_view(
             af.borrow_mut().font_size = next_sz;
             *ov.borrow_mut() = true;
             lbl.set_label(&format_font_size(next_sz));
-            buffer_adapter::apply_font_size(&buf, next_sz);
+            for tb in &buffer_adapter::table::target_buffers(&buf) {
+                buffer_adapter::apply_font_size(tb, next_sz);
+            }
             rec();
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         });
     }
 
@@ -1068,11 +1120,13 @@ pub fn build_editor_view(
                 } else {
                     None
                 };
-                buffer_adapter::apply_alignment(&buf, align);
+                for tb in &buffer_adapter::table::target_buffers(&buf) {
+                    buffer_adapter::apply_alignment(tb, align);
+                }
                 menu_btn.set_icon_name(icon);
                 rec();
                 pop.popdown();
-                tv.grab_focus();
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
             });
             align_box.append(&item);
         }
@@ -1158,12 +1212,87 @@ pub fn build_editor_view(
                     _ => buffer_adapter::toggle_list_prefix(&buf, "☐ "),
                 }
                 pop.popdown();
-                tv.grab_focus();
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
             });
             list_box.append(&item);
         }
         list_pop.set_child(Some(&list_box));
         toolbar_slot.append(&list_btn);
+
+        let table_btn = gtk4::MenuButton::builder()
+            .icon_name("view-grid-symbolic")
+            .tooltip_text(i18n.t("toolbar.table"))
+            .has_frame(false)
+            .build();
+        table_btn.add_css_class("flat");
+        let table_pop = gtk4::Popover::new();
+        let pop_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
+            .margin_top(10)
+            .margin_bottom(10)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+
+        let rows_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .build();
+        let rows_lbl = gtk4::Label::builder()
+            .label(i18n.t("table.rows"))
+            .halign(gtk4::Align::Start)
+            .hexpand(true)
+            .build();
+        let rows_spin = gtk4::SpinButton::with_range(1.0, 50.0, 1.0);
+        rows_spin.set_value(3.0);
+        rows_row.append(&rows_lbl);
+        rows_row.append(&rows_spin);
+
+        let cols_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .build();
+        let cols_lbl = gtk4::Label::builder()
+            .label(i18n.t("table.cols"))
+            .halign(gtk4::Align::Start)
+            .hexpand(true)
+            .build();
+        let cols_spin = gtk4::SpinButton::with_range(1.0, 20.0, 1.0);
+        cols_spin.set_value(3.0);
+        cols_row.append(&cols_lbl);
+        cols_row.append(&cols_spin);
+
+        let insert_tbl_btn = gtk4::Button::builder()
+            .label(i18n.t("table.insert"))
+            .build();
+        insert_tbl_btn.add_css_class("suggested-action");
+
+        pop_box.append(&rows_row);
+        pop_box.append(&cols_row);
+        pop_box.append(&insert_tbl_btn);
+        table_pop.set_child(Some(&pop_box));
+        table_btn.set_popover(Some(&table_pop));
+
+        {
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let rec = Rc::clone(&record_snapshot);
+            let pop_c = table_pop.clone();
+            let rs = rows_spin.clone();
+            let cs = cols_spin.clone();
+            insert_tbl_btn.connect_clicked(move |_| {
+                let r = rs.value_as_int().max(1) as usize;
+                let c = cs.value_as_int().max(1) as usize;
+                buffer_adapter::table::insert_table(&buf, r, c, false);
+                let inner = (tv.allocated_width() - tv.left_margin() - tv.right_margin()).max(1);
+                buffer_adapter::sync_divider_widgets(&tv, inner);
+                rec();
+                pop_c.popdown();
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
+            });
+        }
+        toolbar_slot.append(&table_btn);
 
         {
             let key_ctrl_list = gtk4::EventControllerKey::new();
@@ -1193,7 +1322,7 @@ pub fn build_editor_view(
             let inner = (tv.width() - tv.left_margin() - tv.right_margin()).max(1);
             buffer_adapter::sync_divider_widgets(&tv, inner);
             rec();
-            tv.grab_focus();
+            buffer_adapter::table::grab_active_or_main_focus(&tv);
         });
     }
     toolbar_slot.append(&btn_divider);
@@ -1289,11 +1418,13 @@ pub fn build_editor_view(
                 };
                 af.borrow_mut().font_family = Some(fam.clone());
                 *ov.borrow_mut() = true;
-                buffer_adapter::apply_font_family(&buf, &fam);
+                for tb in &buffer_adapter::table::target_buffers(&buf) {
+                    buffer_adapter::apply_font_family(tb, &fam);
+                }
                 fl.set_label(&fam);
                 rec();
                 pop.popdown();
-                tv.grab_focus();
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
                 if let Some(val) = saved_scroll {
                     let tv_s = tv.clone();
                     gtk4::glib::idle_add_local_once(move || {
@@ -1333,10 +1464,10 @@ pub fn build_editor_view(
             cur = w.next_sibling();
             children.push(w);
         }
-        // Expected current order (21 widgets):
+        // Expected current order (22 widgets):
         // 0:title 1:sep 2:undo 3:redo 4:sep 5:B 6:I 7:U 8:S 9:sep 10:font_dec 11:font_size 12:font_inc 13:sep
-        // 14:fg 15:bg 16:sep 17:align 18:list 19:sep 20:divider (21 widgets)
-        if children.len() == 21 {
+        // 14:fg 15:bg 16:sep 17:align 18:list 19:table 20:sep 21:divider (22 widgets)
+        if children.len() == 22 {
             let mut order: Vec<gtk4::Widget> = vec![
                 children[0].clone(), // title
                 children[1].clone(), // sep
@@ -1358,8 +1489,9 @@ pub fn build_editor_view(
                 children[16].clone(), // sep
                 children[17].clone(), // align
                 children[18].clone(), // list
-                children[19].clone(), // sep
-                children[20].clone(), // divider
+                children[19].clone(), // table
+                children[20].clone(), // sep
+                children[21].clone(), // divider
             ];
             for w in &children {
                 toolbar_slot.remove(w);

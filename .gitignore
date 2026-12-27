@@ -30,9 +30,4 @@
 Thumbs.db
 
 diff.txt
-repomix-output.*
-repomix.config.json
-repomix.ui.json
-repomix.core.json
-repomix-como-usar.txt
-setup-repomix.sh
+.repomix/

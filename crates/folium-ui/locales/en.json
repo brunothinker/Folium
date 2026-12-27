@@ -184,5 +184,15 @@
   "common.close": "Close",
   "ctx.copy": "Copy",
   "ctx.paste": "Paste",
-  "ctx.duplicate": "Duplicate"
+  "ctx.duplicate": "Duplicate",
+  "toolbar.table": "Insert table",
+  "table.rows": "Rows",
+  "table.cols": "Columns",
+  "table.insert": "Insert",
+  "table.add": "Add",
+  "table.remove": "Remove",
+  "table.row": "Row",
+  "table.col": "Column",
+  "table.copy": "Copy",
+  "table.cut": "Cut"
 }

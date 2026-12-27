@@ -1240,7 +1240,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             if key_matches_shortcut(key, mods, &shortcuts.bold) {
                 let mut fmt = active_fmt_k.borrow_mut();
-                let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "bold", fmt.bold);
+                let next =
+                    buffer_adapter::table::toggle_tag_on_targets(&buffer_k, "bold", fmt.bold);
                 fmt.bold = next;
                 drop(fmt);
                 *fmt_ov_k.borrow_mut() = true;
@@ -1249,7 +1250,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             if key_matches_shortcut(key, mods, &shortcuts.italic) {
                 let mut fmt = active_fmt_k.borrow_mut();
-                let next = buffer_adapter::toggle_inline_tag_state(&buffer_k, "italic", fmt.italic);
+                let next =
+                    buffer_adapter::table::toggle_tag_on_targets(&buffer_k, "italic", fmt.italic);
                 fmt.italic = next;
                 drop(fmt);
                 *fmt_ov_k.borrow_mut() = true;
@@ -1258,8 +1260,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             if key_matches_shortcut(key, mods, &shortcuts.underline) {
                 let mut fmt = active_fmt_k.borrow_mut();
-                let next =
-                    buffer_adapter::toggle_inline_tag_state(&buffer_k, "underline", fmt.underline);
+                let next = buffer_adapter::table::toggle_tag_on_targets(
+                    &buffer_k,
+                    "underline",
+                    fmt.underline,
+                );
                 fmt.underline = next;
                 drop(fmt);
                 *fmt_ov_k.borrow_mut() = true;
@@ -1268,7 +1273,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             }
             if key_matches_shortcut(key, mods, &shortcuts.strikethrough) {
                 let mut fmt = active_fmt_k.borrow_mut();
-                let next = buffer_adapter::toggle_inline_tag_state(
+                let next = buffer_adapter::table::toggle_tag_on_targets(
                     &buffer_k,
                     "strikethrough",
                     fmt.strikethrough,

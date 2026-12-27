@@ -44,6 +44,15 @@ pub struct Span {
     pub link: Option<String>,
 }
 
+/// A single cell inside a [`Block::Table`], supporting inline formatting and alignment.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TableCell {
+    #[serde(default)]
+    pub align: TextAlign,
+    #[serde(default)]
+    pub spans: Vec<Span>,
+}
+
 /// A structural content block within a note body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -85,6 +94,14 @@ pub enum Block {
         code: String,
     },
     Divider,
+    Table {
+        #[serde(default)]
+        align: TextAlign,
+        #[serde(default)]
+        has_header: bool,
+        #[serde(default)]
+        rows: Vec<Vec<TableCell>>,
+    },
     /// Reserved for future media support (`assets/`).
     Image {
         path: String,

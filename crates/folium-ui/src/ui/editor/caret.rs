@@ -78,7 +78,7 @@ pub fn install_custom_caret(
         let zp = Rc::clone(zoom_pct);
         let vis = Rc::clone(&visible);
         area.set_draw_func(move |_, cr, _w, _h| {
-            if (!tv.has_focus() && !tv.is_focus()) || !*vis.borrow() {
+            if !tv.is_focus() || !*vis.borrow() {
                 return;
             }
             // Hide the custom caret on divider lines (they are non-editable and fixed size).
@@ -220,6 +220,9 @@ pub fn install_custom_caret(
         let tv = text_view.clone();
         let rb = Rc::clone(&reset_blink);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            if !tv.is_focus() {
+                return gtk4::glib::Propagation::Proceed;
+            }
             if mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
                 || mods.contains(gtk4::gdk::ModifierType::ALT_MASK)
             {

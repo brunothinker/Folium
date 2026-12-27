@@ -62,6 +62,16 @@ fn count_note_stats(note: &Note) -> (usize, usize) {
                 words += code.split_whitespace().count();
                 chars += code.chars().count();
             }
+            Block::Table { rows, .. } => {
+                for row in rows {
+                    for cell in row {
+                        for span in &cell.spans {
+                            words += span.text.split_whitespace().count();
+                            chars += span.text.chars().count();
+                        }
+                    }
+                }
+            }
             Block::Divider | Block::Image { .. } => {}
         }
     }

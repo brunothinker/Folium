@@ -1,3 +1,20 @@
+thread_local! {
+    static SHARED_RICH_CLIPBOARD: std::cell::RefCell<Option<(String, Vec<Block>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_shared_rich_clipboard(plain: String, blocks: Vec<Block>) {
+    SHARED_RICH_CLIPBOARD.with(|c| *c.borrow_mut() = Some((plain, blocks)));
+}
+
+pub fn get_shared_rich_clipboard(expected_plain: &str) -> Option<Vec<Block>> {
+    SHARED_RICH_CLIPBOARD.with(|c| {
+        c.borrow()
+            .as_ref()
+            .filter(|(p, _)| p == expected_plain)
+            .map(|(_, b)| b.clone())
+    })
+}
 use folium_core::{Block, Span, TextAlign};
 use gtk4::glib::translate::IntoGlib;
 use gtk4::pango;
@@ -235,6 +252,14 @@ pub fn init_tag_table(table: &TextTagTable) {
             .pixels_below_lines(8)
             .build(),
     );
+    ensure(
+        TextTag::builder()
+            .name("block:table")
+            .editable(false)
+            .pixels_above_lines(6)
+            .pixels_below_lines(6)
+            .build(),
+    );
 }
 
 fn ensure_size_tag(table: &TextTagTable, points: f64) -> TextTag {
@@ -351,13 +376,13 @@ pub fn autolink_buffer(buffer: &TextBuffer) {
 
 /// Returns true if the given line has the `block:divider` tag.
 pub fn is_divider_line(buffer: &TextBuffer, line: i32) -> bool {
-    let Some(dt) = buffer.tag_table().lookup("block:divider") else {
-        return false;
-    };
     let Some(iter) = buffer.iter_at_line(line) else {
         return false;
     };
-    iter.has_tag(&dt)
+    let tt = buffer.tag_table();
+    let is_div = tt.lookup("block:divider").is_some_and(|t| iter.has_tag(&t));
+    let is_tbl = tt.lookup("block:table").is_some_and(|t| iter.has_tag(&t));
+    is_div || is_tbl
 }
 
 /// Deletes an entire divider line and clears the `block:divider` tag so the line is editable again.
@@ -374,6 +399,9 @@ pub fn delete_divider_line(buffer: &TextBuffer, line: i32) -> bool {
     }
     if let Some(dt) = buffer.tag_table().lookup("block:divider") {
         buffer.remove_tag(&dt, &start, &end);
+    }
+    if let Some(tt) = buffer.tag_table().lookup("block:table") {
+        buffer.remove_tag(&tt, &start, &end);
     }
     buffer.begin_user_action();
     buffer.delete(&mut start, &mut end);
@@ -408,6 +436,12 @@ pub fn sync_divider_widgets(text_view: &gtk4::TextView, inner_width: i32) {
     let mut iter = buffer.start_iter();
     loop {
         if let Some(anchor) = iter.child_anchor() {
+            if table::is_table_anchor(&iter, &buffer) {
+                if !iter.forward_char() {
+                    break;
+                }
+                continue;
+            }
             let existing = anchor.widgets();
             if existing.is_empty() {
                 let sep = gtk4::Separator::builder()
@@ -429,6 +463,7 @@ pub fn sync_divider_widgets(text_view: &gtk4::TextView, inner_width: i32) {
             break;
         }
     }
+    table::sync_table_widgets(text_view, inner_width);
 }
 
 fn remove_tags_with_prefix(buffer: &TextBuffer, start: &TextIter, end: &TextIter, prefix: &str) {
@@ -990,7 +1025,12 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
 /// Loads `Block` entries into the `TextBuffer`, preserving inline styles and alignment.
 pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
     IS_LOADING_BUFFER.with(|c| c.set(true));
-    buffer.set_text("");
+    table::clear_active_table_state();
+    let start_pos = buffer.start_iter();
+    buffer.place_cursor(&start_pos);
+    let mut s = buffer.start_iter();
+    let mut e = buffer.end_iter();
+    buffer.delete(&mut s, &mut e);
     let table = buffer.tag_table();
 
     let mut iter = buffer.start_iter();
@@ -1080,6 +1120,16 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                 if let Some(tag) = table.lookup("block:divider") {
                     buffer.apply_tag(&tag, &line_start, &iter);
                 }
+            }
+            Block::Table { .. } => {
+                let start_off = iter.offset();
+                let anchor = buffer.create_child_anchor(&mut iter);
+                if let Some(tag) = table.lookup("block:table") {
+                    let start = buffer.iter_at_offset(start_off);
+                    buffer.apply_tag(&tag, &start, &iter);
+                }
+                table::register_table_block(&anchor, block.clone());
+                buffer.insert(&mut iter, "\n");
             }
             Block::Image { .. } => {}
         }
@@ -1213,6 +1263,7 @@ fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
             "block:quote" => return Some("block:quote"),
             "block:code" => return Some("block:code"),
             "block:divider" => return Some("block:divider"),
+            "block:table" => return Some("block:table"),
             _ => {}
         }
     }
@@ -1236,6 +1287,15 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
         let block_tag = block_tag_from_iter(&cur);
         if block_tag == Some("block:divider") {
             blocks.push(Block::Divider);
+            continue;
+        }
+        if block_tag == Some("block:table") {
+            if let Some(line_iter) = buffer.iter_at_line(line)
+                && let Some(anchor) = line_iter.child_anchor()
+                && let Some(tb) = table::save_table_at_anchor(&anchor)
+            {
+                blocks.push(tb);
+            }
             continue;
         }
         if block_tag == Some("block:code") {
@@ -1419,6 +1479,21 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
         let Some(line_start) = buffer.iter_at_line(line) else {
             break;
         };
+        let btag = block_tag_from_iter(&line_start);
+        if btag == Some("block:table") {
+            if let Some(anchor) = line_start.child_anchor()
+                && let Some(tb) = table::save_table_at_anchor(&anchor)
+            {
+                blocks.push(tb);
+            }
+            line += 1;
+            continue;
+        }
+        if btag == Some("block:divider") {
+            blocks.push(Block::Divider);
+            line += 1;
+            continue;
+        }
         let mut line_end = line_start;
         if !line_end.ends_line() {
             line_end.forward_to_line_end();
@@ -1525,11 +1600,31 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
             Block::Code { code, .. } => {
                 buffer.insert(&mut iter, code);
             }
-            Block::Divider | Block::Image { .. } => {}
+            Block::Table { .. } => {
+                let start_off = iter.offset();
+                let anchor = buffer.create_child_anchor(&mut iter);
+                if let Some(tag) = table.lookup("block:table") {
+                    let start = buffer.iter_at_offset(start_off);
+                    buffer.apply_tag(&tag, &start, &iter);
+                }
+                table::register_table_block(&anchor, block.clone());
+            }
+            Block::Divider => {
+                let start_off = iter.offset();
+                buffer.create_child_anchor(&mut iter);
+                if let Some(tag) = table.lookup("block:divider") {
+                    let start = buffer.iter_at_offset(start_off);
+                    buffer.apply_tag(&tag, &start, &iter);
+                }
+                buffer.insert(&mut iter, "\n");
+            }
+            Block::Image { .. } => {}
         }
     }
     buffer.end_user_action();
 }
+
+pub mod table;
 
 #[cfg(test)]
 mod tests;
