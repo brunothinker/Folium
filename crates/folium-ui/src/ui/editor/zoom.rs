@@ -8,6 +8,8 @@ use crate::i18n::I18n;
 
 pub struct ZoomControls {
     pub page_frame: gtk4::Box,
+    pub overlay: gtk4::Overlay,
+    pub zoom_pct: Rc<RefCell<f64>>,
     pub zoom_box: gtk4::Box,
     pub zoom_in_btn: gtk4::Button,
     pub zoom_out_btn: gtk4::Button,
@@ -57,7 +59,12 @@ pub fn build_zoom_controls(
         .margin_end(32)
         .css_classes(["folium-page"])
         .build();
-    page_frame.append(text_view);
+    let overlay = gtk4::Overlay::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .child(text_view)
+        .build();
+    page_frame.append(&overlay);
 
     let apply_zoom: Rc<dyn Fn(f64)> = {
         let zp = Rc::clone(&zoom_pct);
@@ -177,6 +184,8 @@ pub fn build_zoom_controls(
 
     ZoomControls {
         page_frame,
+        overlay,
+        zoom_pct,
         zoom_box,
         zoom_in_btn,
         zoom_out_btn,

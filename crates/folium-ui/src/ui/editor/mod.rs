@@ -40,7 +40,8 @@ pub struct EditorView {
     pub format_btns: Vec<(&'static str, gtk4::Button)>,
 }
 
-pub mod color;
+mod caret;
+mod color;
 pub mod css;
 pub mod find;
 pub mod zoom;
@@ -554,9 +555,16 @@ pub fn build_editor_view(
         toolbar_slot.append(&btn);
     }
 
+    type SyncUiSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+    let sync_color_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
+    let sync_align_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
+    let sync_font_size_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
     let sync_format_ui: Rc<dyn Fn()> = {
         let af = Rc::clone(&active_format);
         let btns = inline_btns.clone();
+        let color_sync_slot = Rc::clone(&sync_color_ui_slot);
+        let align_sync_slot = Rc::clone(&sync_align_ui_slot);
+        let font_size_sync_slot = Rc::clone(&sync_font_size_ui_slot);
         Rc::new(move || {
             let fmt = af.borrow();
             for (tag, btn) in &btns {
@@ -572,6 +580,15 @@ pub fn build_editor_view(
                 } else {
                     btn.remove_css_class("toolbar-active");
                 }
+            }
+            if let Some(ref sync_colors) = *color_sync_slot.borrow() {
+                sync_colors();
+            }
+            if let Some(ref sync_align) = *align_sync_slot.borrow() {
+                sync_align();
+            }
+            if let Some(ref sync_sz) = *font_size_sync_slot.borrow() {
+                sync_sz();
             }
         })
     };
@@ -614,10 +631,15 @@ pub fn build_editor_view(
         }
     };
     let current_font_size = Rc::new(RefCell::new(12.0f64));
+    let pending_align: Rc<RefCell<Option<TextAlign>>> = Rc::new(RefCell::new(None));
+    let is_inserting_text = Rc::new(RefCell::new(false));
     {
         let sz = Rc::clone(&current_font_size);
         let af = Rc::clone(&active_format);
         let flag = Rc::clone(&is_restoring_history);
+        let pa = Rc::clone(&pending_align);
+        let sync_al = Rc::clone(&sync_align_ui_slot);
+        let ins_flag = Rc::clone(&is_inserting_text);
         buffer.connect_insert_text(move |buf, loc, text| {
             if *flag.borrow() || buffer_adapter::is_loading_buffer() || text.is_empty() {
                 return;
@@ -626,20 +648,41 @@ pub fn build_editor_view(
             fmt.font_size = *sz.borrow();
             let start_off = loc.offset();
             let char_len = text.chars().count() as i32;
+            let align_to_apply = if text.contains('\n') {
+                let align = buffer_adapter::current_line_alignment(buf);
+                if align != TextAlign::Left {
+                    *pa.borrow_mut() = Some(align);
+                    Some(align)
+                } else {
+                    *pa.borrow_mut() = None;
+                    None
+                }
+            } else {
+                pa.borrow_mut().take()
+            };
+            *ins_flag.borrow_mut() = true;
             let buf_c = buf.clone();
             let flag_c = Rc::clone(&flag);
+            let sync_al_c = Rc::clone(&sync_al);
+            let ins_flag_c = Rc::clone(&ins_flag);
             gtk4::glib::idle_add_local_once(move || {
-                if *flag_c.borrow() {
-                    return;
+                if !*flag_c.borrow() {
+                    let max_off = buf_c.end_iter().offset();
+                    let s_off = start_off.clamp(0, max_off);
+                    let e_off = (start_off + char_len).clamp(0, max_off);
+                    if e_off > s_off {
+                        let start = buf_c.iter_at_offset(s_off);
+                        let end = buf_c.iter_at_offset(e_off);
+                        buffer_adapter::apply_active_format_range(&buf_c, &start, &end, &fmt);
+                    }
+                    if let Some(align) = align_to_apply {
+                        buffer_adapter::apply_alignment(&buf_c, align);
+                        if let Some(ref f) = *sync_al_c.borrow() {
+                            f();
+                        }
+                    }
                 }
-                let max_off = buf_c.end_iter().offset();
-                let s_off = start_off.clamp(0, max_off);
-                let e_off = (start_off + char_len).clamp(0, max_off);
-                if e_off > s_off {
-                    let start = buf_c.iter_at_offset(s_off);
-                    let end = buf_c.iter_at_offset(e_off);
-                    buffer_adapter::apply_active_format_range(&buf_c, &start, &end, &fmt);
-                }
+                *ins_flag_c.borrow_mut() = false;
             });
         });
     }
@@ -648,9 +691,10 @@ pub fn build_editor_view(
         let ov = Rc::clone(&format_override);
         let sz = Rc::clone(&current_font_size);
         let flag = Rc::clone(&is_restoring_history);
+        let ins_flag = Rc::clone(&is_inserting_text);
         let sync_cpn = Rc::clone(&sync_format_ui);
         buffer.connect_cursor_position_notify(move |buf| {
-            if *flag.borrow() || *ov.borrow() {
+            if *flag.borrow() || *ov.borrow() || *ins_flag.borrow() {
                 return;
             }
             let off = buf.cursor_position();
@@ -672,6 +716,19 @@ pub fn build_editor_view(
         .width_chars(3)
         .css_classes(["numeric"])
         .build();
+    {
+        let lbl = font_size_label.clone();
+        let sz = Rc::clone(&current_font_size);
+        *sync_font_size_ui_slot.borrow_mut() = Some(Rc::new(move || {
+            let val = *sz.borrow();
+            let text = if val.fract().abs() < 0.001 {
+                format!("{}", val.round() as i32)
+            } else {
+                format!("{val:.1}")
+            };
+            lbl.set_label(&text);
+        }));
+    }
     let font_size_pop = gtk4::Popover::new();
     let font_size_btn = gtk4::MenuButton::builder()
         .child(&font_size_label)
@@ -821,8 +878,16 @@ pub fn build_editor_view(
     toolbar_slot.append(&btn_font_inc);
     toolbar_slot.append(&make_sep());
 
-    let (btn_fg, btn_bg) =
-        color::build_color_controls(window, &buffer, &text_view, &record_snapshot, i18n);
+    let (btn_fg, btn_bg, sync_color_ui) = color::build_color_controls(
+        window,
+        &buffer,
+        &text_view,
+        &record_snapshot,
+        &active_format,
+        &format_override,
+        i18n,
+    );
+    *sync_color_ui_slot.borrow_mut() = Some(sync_color_ui);
 
     toolbar_slot.append(&btn_fg);
     toolbar_slot.append(&btn_bg);
@@ -845,6 +910,23 @@ pub fn build_editor_view(
             .css_classes(["flat", "circular"])
             .popover(&align_pop)
             .build();
+        {
+            let buf_al = buffer.clone();
+            let btn_al = align_btn.clone();
+            let pa_sync = Rc::clone(&pending_align);
+            *sync_align_ui_slot.borrow_mut() = Some(Rc::new(move || {
+                let align = pa_sync
+                    .borrow()
+                    .unwrap_or_else(|| buffer_adapter::current_line_alignment(&buf_al));
+                let icon = match align {
+                    TextAlign::Left => "format-justify-left-symbolic",
+                    TextAlign::Center => "format-justify-center-symbolic",
+                    TextAlign::Right => "format-justify-right-symbolic",
+                    TextAlign::Justify => "format-justify-fill-symbolic",
+                };
+                btn_al.set_icon_name(icon);
+            }));
+        }
 
         for (icon, label_key, align) in [
             (
@@ -885,7 +967,13 @@ pub fn build_editor_view(
             let rec = Rc::clone(&record_snapshot);
             let pop = align_pop.clone();
             let menu_btn = align_btn.clone();
+            let pa_click = Rc::clone(&pending_align);
             item.connect_clicked(move |_| {
+                *pa_click.borrow_mut() = if align != TextAlign::Left {
+                    Some(align)
+                } else {
+                    None
+                };
                 buffer_adapter::apply_alignment(&buf, align);
                 menu_btn.set_icon_name(icon);
                 rec();
@@ -1347,11 +1435,15 @@ pub fn build_editor_view(
 
     let zoom::ZoomControls {
         page_frame,
+        overlay,
+        zoom_pct,
         zoom_box,
         zoom_in_btn,
         zoom_out_btn,
         zoom_reset_btn,
     } = zoom::build_zoom_controls(&buffer, &text_view, i18n);
+    let _reset_caret_blink =
+        caret::install_custom_caret(&overlay, &buffer, &text_view, &current_font_size, &zoom_pct);
 
     status_bar.set_start_widget(Some(&find_box));
     status_bar.set_center_widget(Some(&stats_label));

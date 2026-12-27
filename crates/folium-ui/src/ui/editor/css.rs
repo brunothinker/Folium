@@ -22,8 +22,17 @@ pub fn install_editor_css() {
             border: 1px solid @window_fg_color;
         }
         .toolbar-active {
-            background-color: alpha(@accent_bg_color, 0.28);
-            color: @accent_color;
+            background-color: rgba(255, 255, 255, 0.1);
+            color: inherit;
+        }
+        menubutton.toolbar-active {
+            background-color: transparent;
+            color: inherit;
+        }
+        menubutton.toolbar-active > button {
+            background-color: rgba(255, 255, 255, 0.1);
+            color: inherit;
+            border-radius: 9999px;
         }
         colorchooser {
             min-width: 340px;

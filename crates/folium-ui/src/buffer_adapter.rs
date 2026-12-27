@@ -577,10 +577,21 @@ pub fn apply_font_family(buffer: &TextBuffer, family: &str) {
 
 /// Applies a numeric font size (`size:N`), replacing any previous `size:*` tag.
 pub fn apply_font_size(buffer: &TextBuffer, points: f64) {
-    let Some((start, end)) = buffer.selection_bounds() else {
+    if let Some((start, end)) = buffer.selection_bounds() {
+        apply_font_size_range(buffer, &start, &end, points);
         return;
-    };
-    apply_font_size_range(buffer, &start, &end, points);
+    }
+    // No selection: if the cursor is on an empty line with a trailing newline,
+    // tag the newline so the caret height updates immediately.
+    let mut line_start = buffer.iter_at_offset(buffer.cursor_position());
+    line_start.set_line_offset(0);
+    if line_start.ends_line() && !line_start.is_end() {
+        let mut line_end = line_start;
+        line_end.forward_char();
+        remove_tags_with_prefix(buffer, &line_start, &line_end, "size:");
+        let tag = ensure_size_tag(&buffer.tag_table(), points);
+        buffer.apply_tag(&tag, &line_start, &line_end);
+    }
 }
 
 /// Applies a font size over an explicit range, keeping leading checklist markers aligned.
@@ -662,6 +673,11 @@ pub fn apply_alignment(buffer: &TextBuffer, align: TextAlign) {
     if !end.ends_line() {
         end.forward_to_line_end();
     }
+    // Include the trailing newline so empty lines still carry the alignment tag
+    // and the cursor renders at the aligned position instead of snapping left.
+    if end.ends_line() && !end.is_end() {
+        end.forward_char();
+    }
 
     remove_tags_with_prefix(buffer, &start, &end, "align:");
 
@@ -675,6 +691,22 @@ pub fn apply_alignment(buffer: &TextBuffer, align: TextAlign) {
     if let Some(tag) = buffer.tag_table().lookup(tag_name) {
         buffer.apply_tag(&tag, &start, &end);
     }
+}
+
+/// Returns the paragraph alignment of the line at `buffer`'s cursor position.
+pub fn current_line_alignment(buffer: &TextBuffer) -> TextAlign {
+    let mut line_start = buffer.iter_at_offset(buffer.cursor_position());
+    line_start.set_line_offset(0);
+    for tag in line_start.tags() {
+        let Some(name) = tag.name() else { continue };
+        match name.as_str() {
+            "align:center" => return TextAlign::Center,
+            "align:right" => return TextAlign::Right,
+            "align:justify" => return TextAlign::Justify,
+            _ => {}
+        }
+    }
+    TextAlign::Left
 }
 
 /// Strips an alphabetical list prefix matching the requested letter case.
