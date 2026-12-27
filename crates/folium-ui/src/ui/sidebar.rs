@@ -7,7 +7,7 @@ use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 
-use crate::state::{AppState, RefreshCallback, now_unix};
+use crate::state::{AppState, RefreshCallback, flush_active_note, now_unix};
 
 fn format_relative_short(
     ts: i64,
@@ -496,17 +496,18 @@ pub fn paste_items_into(
                 .iter()
                 .find(|f| f.id == fid)
                 .and_then(|f| f.parent_id.clone());
-            let same_parent = src_parent == target_folder_id;
-            if clone_folder_recursive(
-                vault,
-                &mut folders,
-                &notes,
-                fid,
-                target_folder_id.clone(),
-                same_parent,
-                is_pt,
-            )
-            .is_some()
+            // Pasting a folder into itself or a subfolder would copy forever: paste beside it.
+            let inside_itself = target_folder_id
+                .as_deref()
+                .is_some_and(|t| is_descendant_folder(&folders, fid, t));
+            let dest = if inside_itself {
+                src_parent.clone()
+            } else {
+                target_folder_id.clone()
+            };
+            let same_parent = src_parent == dest;
+            if clone_folder_recursive(vault, &mut folders, &notes, fid, dest, same_parent, is_pt)
+                .is_some()
             {
                 did_any = true;
             }
@@ -605,6 +606,7 @@ pub fn push_undo(state: &Rc<RefCell<AppState>>, action: crate::state::SidebarAct
 }
 
 pub fn undo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
+    flush_active_note(state);
     let action = {
         let mut st = state.borrow_mut();
         st.undo_stack.pop()
@@ -668,6 +670,7 @@ pub fn undo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
 }
 
 pub fn redo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
+    flush_active_note(state);
     let action = {
         let mut st = state.borrow_mut();
         st.redo_stack.pop()
@@ -1143,6 +1146,7 @@ pub fn populate_tree_level(
         let f_pop_del = f_popover.clone();
         f_delete_btn.connect_clicked(move |_| {
             f_pop_del.popdown();
+            flush_active_note(&f_state_del);
             let mut st = f_state_del.borrow_mut();
             if let Some(ref vault) = st.vault
                 && vault.delete_folder(&f_id_del, now_unix()).is_ok()
@@ -1473,6 +1477,7 @@ pub fn populate_tree_level(
         let pop_del = ctx_popover.clone();
         ctx_delete_btn.connect_clicked(move |_| {
             pop_del.popdown();
+            flush_active_note(&state_del);
             let mut st = state_del.borrow_mut();
             if let Some(ref vault) = st.vault
                 && vault.trash_note(&del_note_id, now_unix()).is_ok()
@@ -1579,7 +1584,14 @@ pub fn populate_tree_level(
         let buf_c = editor_buffer.clone();
         let refresh_c = Rc::clone(refresh_self);
         row.connect_activated(move |_| {
-            let mut opened = open_note.clone();
+            flush_active_note(&state_c);
+            // Reload: the row holds a snapshot that may be older than the file.
+            let mut opened = state_c
+                .borrow()
+                .vault
+                .as_ref()
+                .and_then(|v| v.load_note(&open_note.id).ok())
+                .unwrap_or_else(|| open_note.clone());
             opened.last_accessed_at = Some(now_unix());
             {
                 let mut st = state_c.borrow_mut();
@@ -1652,3 +1664,6 @@ pub fn apply_nav_split_width(split: &adw::NavigationSplitView, width: i32) {
     split.set_min_sidebar_width(w);
     split.set_max_sidebar_width(w);
 }
+
+#[cfg(test)]
+mod tests;

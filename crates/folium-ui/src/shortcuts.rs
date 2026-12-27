@@ -154,18 +154,4 @@ pub fn find_shortcut_conflict<'a>(
 }
 
 #[cfg(test)]
-mod conflict_tests {
-    use super::{find_shortcut_conflict, normalize_shortcut};
-
-    #[test]
-    fn shortcut_conflict_detects_normalized_duplicates() {
-        assert_eq!(normalize_shortcut("Control+Shift+f"), "ctrl+shift+f");
-        let entries = [("find", "Ctrl+F"), ("bold", "Ctrl+B")];
-        assert_eq!(
-            find_shortcut_conflict(&entries, "bold", "ctrl+f"),
-            Some("find")
-        );
-        assert_eq!(find_shortcut_conflict(&entries, "find", "Ctrl+F"), None);
-        assert_eq!(find_shortcut_conflict(&entries, "bold", "Ctrl+I"), None);
-    }
-}
+mod tests;

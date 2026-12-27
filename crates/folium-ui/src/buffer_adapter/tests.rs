@@ -1,0 +1,255 @@
+use super::*;
+
+fn buffer(text: &str) -> TextBuffer {
+    let table = TextTagTable::new();
+    init_tag_table(&table);
+    let buf = TextBuffer::new(Some(&table));
+    buf.set_text(text);
+    buf
+}
+
+fn text(buf: &TextBuffer) -> String {
+    buf.text(&buf.start_iter(), &buf.end_iter(), false)
+        .to_string()
+}
+
+fn select_all(buf: &TextBuffer) {
+    buf.select_range(&buf.start_iter(), &buf.end_iter());
+}
+
+fn span(t: &str) -> Span {
+    Span {
+        text: t.to_string(),
+        ..Default::default()
+    }
+}
+
+fn roundtrip(blocks: Vec<Block>) {
+    let buf = buffer("");
+    load_blocks_into_buffer(&buf, &blocks);
+    assert_eq!(save_buffer_to_blocks(&buf), blocks);
+}
+
+#[test]
+fn alpha_index_roundtrip() {
+    for (n, lower) in [(1, "a"), (26, "z"), (27, "aa"), (702, "zz"), (703, "aaa")] {
+        assert_eq!(index_to_alpha(n, false), lower);
+        assert_eq!(alpha_to_index(lower, false), Some(n));
+    }
+    assert_eq!(index_to_alpha(27, true), "AA");
+    assert_eq!(alpha_to_index("a", true), None);
+}
+
+#[test]
+fn stacked_list_prefixes_are_measured() {
+    assert_eq!(any_list_prefix_char_len("• 1. ☐ Item"), 7);
+    assert_eq!(any_list_prefix_char_len("a. B. ☑ Done"), 8);
+    assert_eq!(any_list_prefix_char_len("Plain text"), 0);
+}
+
+#[gtk4::test]
+fn every_inline_style_survives_a_roundtrip() {
+    roundtrip(vec![Block::Paragraph {
+        align: TextAlign::Center,
+        spans: vec![
+            Span {
+                bold: true,
+                italic: true,
+                font_size: Some(18),
+                ..span("um ")
+            },
+            Span {
+                underline: true,
+                strikethrough: true,
+                font_family: Some("Serif".into()),
+                color: Some("#ff7800".into()),
+                highlight: Some("#f9f06b".into()),
+                ..span("dois")
+            },
+        ],
+    }]);
+}
+
+#[gtk4::test]
+fn lists_quote_code_and_divider_survive_a_roundtrip() {
+    roundtrip(vec![
+        Block::BulletItem {
+            spans: vec![span("ponto")],
+        },
+        Block::NumberedItem {
+            spans: vec![span("um")],
+        },
+        Block::NumberedItem {
+            spans: vec![span("dois")],
+        },
+        Block::ChecklistItem {
+            checked: true,
+            spans: vec![span("feito")],
+        },
+        Block::ChecklistItem {
+            checked: false,
+            spans: vec![span("a fazer")],
+        },
+        Block::Quote {
+            spans: vec![span("citação")],
+        },
+        Block::Code {
+            language: None,
+            code: "let a = 1;\nlet b = 2;".into(),
+        },
+        Block::Divider,
+    ]);
+}
+
+#[gtk4::test]
+fn only_sequential_numbers_become_list_items() {
+    let original = "1999. Um bom ano\n1. a\n2. b\n5. c";
+    let buf = buffer(original);
+    let blocks = save_buffer_to_blocks(&buf);
+    assert!(matches!(blocks[0], Block::Paragraph { .. }));
+    assert!(matches!(blocks[1], Block::NumberedItem { .. }));
+    assert!(matches!(blocks[2], Block::NumberedItem { .. }));
+    assert!(matches!(blocks[3], Block::Paragraph { .. }));
+    load_blocks_into_buffer(&buf, &blocks);
+    assert_eq!(text(&buf), original);
+}
+
+#[gtk4::test]
+fn old_headings_become_bold_sized_text() {
+    let buf = buffer("");
+    load_blocks_into_buffer(
+        &buf,
+        &[Block::Heading {
+            level: 1,
+            align: TextAlign::Left,
+            spans: vec![span("Antigo")],
+        }],
+    );
+    assert_eq!(
+        save_buffer_to_blocks(&buf),
+        vec![Block::Paragraph {
+            align: TextAlign::Left,
+            spans: vec![Span {
+                bold: true,
+                font_size: Some(24),
+                ..span("Antigo")
+            }],
+        }]
+    );
+}
+
+#[gtk4::test]
+fn bullet_prefix_toggles_and_replaces_other_lists() {
+    let buf = buffer("1. item");
+    toggle_list_prefix(&buf, "• ");
+    assert_eq!(text(&buf), "• item");
+    toggle_list_prefix(&buf, "• ");
+    assert_eq!(text(&buf), "item");
+}
+
+#[gtk4::test]
+fn numbered_and_alpha_lists_toggle_on_selection() {
+    let buf = buffer("x\ny");
+    select_all(&buf);
+    toggle_numbered_list(&buf);
+    assert_eq!(text(&buf), "1. x\n2. y");
+    select_all(&buf);
+    toggle_alpha_list(&buf);
+    assert_eq!(text(&buf), "a. x\nb. y");
+    select_all(&buf);
+    toggle_alpha_list(&buf);
+    assert_eq!(text(&buf), "x\ny");
+}
+
+#[gtk4::test]
+fn enter_continues_a_list_and_leaves_it_on_an_empty_item() {
+    let buf = buffer("1. um");
+    buf.place_cursor(&buf.end_iter());
+    assert!(handle_list_enter(&buf));
+    assert_eq!(text(&buf), "1. um\n2. ");
+    assert!(handle_list_enter(&buf));
+    assert_eq!(text(&buf), "1. um\n");
+}
+
+#[gtk4::test]
+fn checkbox_toggles_only_on_its_marker() {
+    let buf = buffer("☐ tarefa");
+    assert!(!toggle_checkbox_at_iter(&buf, &buf.iter_at_offset(5)));
+    assert!(toggle_checkbox_at_iter(&buf, &buf.start_iter()));
+    assert_eq!(text(&buf), "☑ tarefa");
+}
+
+#[gtk4::test]
+fn inline_style_toggles_on_selection() {
+    let buf = buffer("abc");
+    select_all(&buf);
+    assert!(toggle_inline_tag_state(&buf, "bold", false));
+    assert!(ActiveFormat::from_iter(&buf.start_iter()).bold);
+    assert!(!toggle_inline_tag_state(&buf, "bold", true));
+    assert!(!ActiveFormat::from_iter(&buf.start_iter()).bold);
+}
+
+#[gtk4::test]
+fn alignment_is_applied_and_removed() {
+    let buf = buffer("abc");
+    apply_alignment(&buf, TextAlign::Right);
+    assert_eq!(current_line_alignment(&buf), TextAlign::Right);
+    apply_alignment(&buf, TextAlign::Left);
+    assert_eq!(current_line_alignment(&buf), TextAlign::Left);
+}
+
+#[gtk4::test]
+fn copied_selection_keeps_its_style_when_pasted() {
+    let buf = buffer("abc");
+    select_all(&buf);
+    toggle_inline_tag_state(&buf, "italic", false);
+    let (plain, blocks) = extract_selection_blocks(&buf).unwrap();
+    assert_eq!(plain, "abc");
+    let other = buffer("");
+    insert_blocks_at_cursor(&other, &blocks);
+    assert_eq!(save_buffer_to_blocks(&other), blocks);
+}
+
+#[gtk4::test]
+fn divider_can_be_inserted_and_deleted() {
+    let buf = buffer("");
+    insert_divider(&buf);
+    assert!(is_divider_line(&buf, 0));
+    assert!(delete_divider_line(&buf, 0));
+    assert!(!is_divider_line(&buf, 0));
+}
+
+#[gtk4::test]
+fn autolink_ignores_trailing_punctuation() {
+    let buf = buffer("See https://example.com, and http://rust-lang.org.");
+    autolink_buffer(&buf);
+    assert_eq!(
+        link_at_iter(&buf.iter_at_offset(5)).as_deref(),
+        Some("https://example.com")
+    );
+    assert_eq!(
+        link_at_iter(&buf.iter_at_offset(30)).as_deref(),
+        Some("http://rust-lang.org")
+    );
+}
+
+#[gtk4::test]
+#[ignore = "bug: a link typed gradually opens the first partial URL"]
+fn link_typed_in_steps_points_to_the_full_url() {
+    let buf = buffer("http://ex");
+    autolink_buffer(&buf);
+    buf.insert(&mut buf.end_iter(), "ample.com");
+    autolink_buffer(&buf);
+    assert_eq!(
+        link_at_iter(&buf.start_iter()).as_deref(),
+        Some("http://example.com")
+    );
+}
+
+#[gtk4::test]
+#[ignore = "bug: 'casa. ' is treated as an alphabetical list item"]
+fn a_sentence_ending_in_a_word_is_not_a_list() {
+    let buf = buffer("casa. Depois");
+    buf.place_cursor(&buf.end_iter());
+    assert!(!handle_list_enter(&buf));
+}

@@ -1201,134 +1201,6 @@ pub fn build_editor_view(
     }
     toolbar_slot.append(&make_sep());
 
-    // Block controls: Text style dropdown (Normal, Title, Subtitle, H1-H3) with hover preview and divider.
-    {
-        let heading_pop = gtk4::Popover::new();
-        let heading_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(2)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(6)
-            .margin_end(6)
-            .build();
-
-        let saved_heading: Rc<RefCell<Option<&'static str>>> = Rc::new(RefCell::new(None));
-        let heading_committed = Rc::new(RefCell::new(false));
-
-        {
-            let buf_show = buffer.clone();
-            let saved_show = Rc::clone(&saved_heading);
-            let comm_show = Rc::clone(&heading_committed);
-            heading_pop.connect_show(move |_| {
-                *saved_show.borrow_mut() = buffer_adapter::current_heading_tag(&buf_show);
-                *comm_show.borrow_mut() = false;
-            });
-        }
-        {
-            let buf_close = buffer.clone();
-            let saved_close = Rc::clone(&saved_heading);
-            let comm_close = Rc::clone(&heading_committed);
-            heading_pop.connect_closed(move |_| {
-                if !*comm_close.borrow() {
-                    buffer_adapter::set_heading_tag(&buf_close, *saved_close.borrow());
-                }
-            });
-        }
-
-        for (label_key, tag_opt, markup_wrap) in [
-            ("toolbar.normal", None, ("<span>", "</span>")),
-            (
-                "toolbar.title",
-                Some("block:title"),
-                ("<span size='xx-large' weight='bold'>", "</span>"),
-            ),
-            (
-                "toolbar.subtitle",
-                Some("block:subtitle"),
-                ("<span size='large' foreground='#888888'>", "</span>"),
-            ),
-            (
-                "toolbar.h1",
-                Some("block:h1"),
-                ("<span size='x-large' weight='bold'>", "</span>"),
-            ),
-            (
-                "toolbar.h2",
-                Some("block:h2"),
-                ("<span size='large' weight='bold'>", "</span>"),
-            ),
-            (
-                "toolbar.h3",
-                Some("block:h3"),
-                ("<span size='medium' weight='bold'>", "</span>"),
-            ),
-        ] {
-            let lbl = gtk4::Label::builder()
-                .use_markup(true)
-                .label(format!(
-                    "{}{}{}",
-                    markup_wrap.0,
-                    i18n.t(label_key),
-                    markup_wrap.1
-                ))
-                .xalign(0.0)
-                .build();
-            let item = gtk4::Button::builder()
-                .child(&lbl)
-                .css_classes(["flat"])
-                .halign(gtk4::Align::Fill)
-                .build();
-
-            let motion = gtk4::EventControllerMotion::new();
-            let buf_m = buffer.clone();
-            motion.connect_enter(move |_, _, _| {
-                buffer_adapter::set_heading_tag(&buf_m, tag_opt);
-            });
-            item.add_controller(motion);
-
-            let buf = buffer.clone();
-            let tv = text_view.clone();
-            let pop = heading_pop.clone();
-            let rec = Rc::clone(&record_snapshot);
-            let comm = Rc::clone(&heading_committed);
-            item.connect_clicked(move |_| {
-                *comm.borrow_mut() = true;
-                buffer_adapter::set_heading_tag(&buf, tag_opt);
-                rec();
-                pop.popdown();
-                tv.grab_focus();
-            });
-            heading_box.append(&item);
-        }
-
-        heading_pop.set_child(Some(&heading_box));
-        let btn_heading_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .margin_start(8)
-            .margin_end(4)
-            .build();
-        let btn_heading_label = gtk4::Label::builder()
-            .label(i18n.t("toolbar.normal"))
-            .width_chars(10)
-            .max_width_chars(10)
-            .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .build();
-        let btn_heading_arrow = gtk4::Image::from_icon_name("pan-down-symbolic");
-        btn_heading_box.append(&btn_heading_label);
-        btn_heading_box.append(&btn_heading_arrow);
-
-        let btn_heading = gtk4::MenuButton::builder()
-            .child(&btn_heading_box)
-            .tooltip_text(i18n.t("toolbar.text_style"))
-            .css_classes(["flat"])
-            .popover(&heading_pop)
-            .build();
-        toolbar_slot.append(&btn_heading);
-    }
-
     let btn_divider = make_tb_btn("list-remove-symbolic", "toolbar.divider");
     {
         let buf = buffer.clone();
@@ -1471,7 +1343,7 @@ pub fn build_editor_view(
     };
 
     // Reorder toolbar_slot to match Google Docs:
-    // Undo, Redo | Text Style | Font | Size (- 12 +) | B I U S | Colors | Align, Lists | Divider
+    // Undo, Redo | Font | Size (- 12 +) | B I U S | Colors | Align, Lists | Divider
     {
         let mut children: Vec<gtk4::Widget> = Vec::new();
         let mut cur = toolbar_slot.first_child();
@@ -1479,17 +1351,16 @@ pub fn build_editor_view(
             cur = w.next_sibling();
             children.push(w);
         }
-        // Expected current order (22 widgets):
+        // Expected current order (21 widgets):
         // 0:title 1:sep 2:undo 3:redo 4:sep 5:B 6:I 7:U 8:S 9:sep 10:font_dec 11:font_size 12:font_inc 13:sep
-        // 14:fg 15:bg 16:sep 17:align 18:list 19:sep 20:heading 21:divider (22 widgets)
-        if children.len() == 22 {
+        // 14:fg 15:bg 16:sep 17:align 18:list 19:sep 20:divider (21 widgets)
+        if children.len() == 21 {
             let mut order: Vec<gtk4::Widget> = vec![
-                children[0].clone(),  // title
-                children[1].clone(),  // sep
-                children[2].clone(),  // undo
-                children[3].clone(),  // redo
-                children[4].clone(),  // sep
-                children[20].clone(), // text style (Normal)
+                children[0].clone(), // title
+                children[1].clone(), // sep
+                children[2].clone(), // undo
+                children[3].clone(), // redo
+                children[4].clone(), // sep
                 btn_font_family.upcast(),
                 children[9].clone(),  // sep
                 children[10].clone(), // font dec
@@ -1506,7 +1377,7 @@ pub fn build_editor_view(
                 children[17].clone(), // align
                 children[18].clone(), // list
                 children[19].clone(), // sep
-                children[21].clone(), // divider
+                children[20].clone(), // divider
             ];
             for w in &children {
                 toolbar_slot.remove(w);

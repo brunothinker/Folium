@@ -209,51 +209,6 @@ pub fn init_tag_table(table: &TextTagTable) {
     );
     ensure(
         TextTag::builder()
-            .name("block:title")
-            .size_points(28.0)
-            .weight(pango::Weight::Bold.into_glib())
-            .pixels_above_lines(14)
-            .pixels_below_lines(6)
-            .build(),
-    );
-    ensure(
-        TextTag::builder()
-            .name("block:subtitle")
-            .size_points(16.0)
-            .foreground("#888888")
-            .pixels_above_lines(4)
-            .pixels_below_lines(8)
-            .build(),
-    );
-    ensure(
-        TextTag::builder()
-            .name("block:h1")
-            .size_points(24.0)
-            .weight(pango::Weight::Bold.into_glib())
-            .pixels_above_lines(12)
-            .pixels_below_lines(6)
-            .build(),
-    );
-    ensure(
-        TextTag::builder()
-            .name("block:h2")
-            .size_points(19.0)
-            .weight(pango::Weight::Bold.into_glib())
-            .pixels_above_lines(10)
-            .pixels_below_lines(4)
-            .build(),
-    );
-    ensure(
-        TextTag::builder()
-            .name("block:h3")
-            .size_points(15.0)
-            .weight(pango::Weight::Bold.into_glib())
-            .pixels_above_lines(8)
-            .pixels_below_lines(4)
-            .build(),
-    );
-    ensure(
-        TextTag::builder()
             .name("block:quote")
             .style(pango::Style::Italic)
             .left_margin(64)
@@ -391,56 +346,6 @@ pub fn autolink_buffer(buffer: &TextBuffer) {
             search_from = url_byte_start + url_byte_len.max(1);
         }
     }
-}
-
-/// Sets the exact `block:*` tag (or clears all `block:h*` when `None`) on the active line/selection.
-pub fn set_heading_tag(buffer: &TextBuffer, tag_name: Option<&str>) {
-    let (mut start, mut end) = buffer.selection_bounds().unwrap_or_else(|| {
-        let iter = buffer.iter_at_offset(buffer.cursor_position());
-        (iter, iter)
-    });
-    start.set_line_offset(0);
-    if !end.ends_line() {
-        end.forward_to_line_end();
-    }
-    let table = buffer.tag_table();
-    remove_tags_with_prefix(buffer, &start, &end, "size:");
-    for name in [
-        "block:title",
-        "block:subtitle",
-        "block:h1",
-        "block:h2",
-        "block:h3",
-    ] {
-        if let Some(t) = table.lookup(name) {
-            buffer.remove_tag(&t, &start, &end);
-        }
-    }
-    if let Some(name) = tag_name
-        && let Some(t) = table.lookup(name)
-    {
-        buffer.apply_tag(&t, &start, &end);
-    }
-}
-
-/// Returns the current heading tag (`block:h1`..`block:h3`) at the cursor line, if any.
-pub fn current_heading_tag(buffer: &TextBuffer) -> Option<&'static str> {
-    let mut iter = buffer.iter_at_offset(buffer.cursor_position());
-    iter.set_line_offset(0);
-    for tag in iter.tags() {
-        let Some(name) = tag.name() else {
-            continue;
-        };
-        match name.as_str() {
-            "block:title" => return Some("block:title"),
-            "block:subtitle" => return Some("block:subtitle"),
-            "block:h1" => return Some("block:h1"),
-            "block:h2" => return Some("block:h2"),
-            "block:h3" => return Some("block:h3"),
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Returns true if the given line has the `block:divider` tag.
@@ -1113,23 +1018,24 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                     buffer.apply_tag(&tag, &line_start, &iter);
                 }
             }
+            // Headings from older notes become bold text with an equivalent size.
             Block::Heading {
                 level,
                 align,
                 spans,
             } => {
-                insert_spans(buffer, &mut iter, spans);
-                let line_start = buffer.iter_at_offset(line_start_offset);
-                let h_tag_name = match level {
-                    1 => "block:h1",
-                    2 => "block:h2",
-                    4 => "block:title",
-                    5 => "block:subtitle",
-                    _ => "block:h3",
+                let size = match level {
+                    1 => 24,
+                    2 => 19,
+                    _ => 15,
                 };
-                if let Some(tag) = table.lookup(h_tag_name) {
-                    buffer.apply_tag(&tag, &line_start, &iter);
+                let mut spans = spans.clone();
+                for span in &mut spans {
+                    span.bold = true;
+                    span.font_size.get_or_insert(size);
                 }
+                insert_spans(buffer, &mut iter, &spans);
+                let line_start = buffer.iter_at_offset(line_start_offset);
                 let align_tag = match align {
                     TextAlign::Left => None,
                     TextAlign::Center => table.lookup("align:center"),
@@ -1303,11 +1209,6 @@ fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
             continue;
         };
         match name.as_str() {
-            "block:title" => return Some("block:title"),
-            "block:subtitle" => return Some("block:subtitle"),
-            "block:h1" => return Some("block:h1"),
-            "block:h2" => return Some("block:h2"),
-            "block:h3" => return Some("block:h3"),
             "block:quote" => return Some("block:quote"),
             "block:code" => return Some("block:code"),
             "block:divider" => return Some("block:divider"),
@@ -1392,29 +1293,22 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
         }
 
         match block_tag {
-            Some("block:h1") => blocks.push(Block::Heading {
-                level: 1,
-                align,
-                spans,
-            }),
-            Some("block:h2") => blocks.push(Block::Heading {
-                level: 2,
-                align,
-                spans,
-            }),
-            Some("block:h3") => blocks.push(Block::Heading {
-                level: 3,
-                align,
-                spans,
-            }),
             Some("block:quote") => blocks.push(Block::Quote { spans }),
             _ => {
                 // Detect list prefixes on the first span.
                 let first_text = spans.first().map(|s| s.text.as_str()).unwrap_or("");
+                // Only a number that continues the sequence is a list item: the number
+                // itself is not stored and is regenerated from 1 on load.
+                let position = blocks
+                    .iter()
+                    .rev()
+                    .take_while(|b| matches!(b, Block::NumberedItem { .. }))
+                    .count();
+                let marker = format!("{}. ", position + 1);
                 if let Some(stripped) = first_text.strip_prefix("• ") {
                     spans[0].text = stripped.to_string();
                     blocks.push(Block::BulletItem { spans });
-                } else if let Some(stripped) = strip_numbered_prefix(first_text) {
+                } else if let Some(stripped) = first_text.strip_prefix(&marker) {
                     spans[0].text = stripped.to_string();
                     blocks.push(Block::NumberedItem { spans });
                 } else if let Some(stripped) = first_text.strip_prefix("☑ ") {
@@ -1631,116 +1525,4 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alpha_index_roundtrip() {
-        assert_eq!(index_to_alpha(1, false), "a");
-        assert_eq!(index_to_alpha(26, false), "z");
-        assert_eq!(index_to_alpha(27, false), "aa");
-        assert_eq!(index_to_alpha(1, true), "A");
-        assert_eq!(index_to_alpha(27, true), "AA");
-
-        assert_eq!(alpha_to_index("a", false), Some(1));
-        assert_eq!(alpha_to_index("aa", false), Some(27));
-        assert_eq!(alpha_to_index("B", true), Some(2));
-        assert_eq!(alpha_to_index("a", true), None);
-    }
-
-    #[test]
-    fn any_list_prefix_strips_stacked_prefixes() {
-        assert_eq!(any_list_prefix_char_len("• 1. ☐ Item"), 7);
-        assert_eq!(any_list_prefix_char_len("a. B. ☑ Done"), 8);
-        assert_eq!(any_list_prefix_char_len("Plain text"), 0);
-    }
-
-    #[gtk4::test]
-    fn divider_insert_and_delete() {
-        let table = TextTagTable::new();
-        init_tag_table(&table);
-        let buf = TextBuffer::new(Some(&table));
-
-        insert_divider(&buf);
-        assert!(is_divider_line(&buf, 0));
-
-        assert!(delete_divider_line(&buf, 0));
-        assert!(!is_divider_line(&buf, 0));
-    }
-
-    #[gtk4::test]
-    fn heading_tags_set_and_clear() {
-        let table = TextTagTable::new();
-        init_tag_table(&table);
-        let buf = TextBuffer::new(Some(&table));
-        buf.set_text("Sample heading");
-
-        set_heading_tag(&buf, Some("block:h1"));
-        assert_eq!(current_heading_tag(&buf), Some("block:h1"));
-
-        set_heading_tag(&buf, Some("block:h2"));
-        assert_eq!(current_heading_tag(&buf), Some("block:h2"));
-
-        set_heading_tag(&buf, None);
-        assert_eq!(current_heading_tag(&buf), None);
-    }
-
-    #[gtk4::test]
-    fn autolink_detects_urls_and_ignores_trailing_punctuation() {
-        let table = TextTagTable::new();
-        init_tag_table(&table);
-        let buf = TextBuffer::new(Some(&table));
-        buf.set_text("See https://example.com, and http://rust-lang.org.");
-
-        autolink_buffer(&buf);
-
-        let iter_https = buf.iter_at_offset(5);
-        assert_eq!(
-            link_at_iter(&iter_https).as_deref(),
-            Some("https://example.com")
-        );
-
-        let iter_http = buf.iter_at_offset(30);
-        assert_eq!(
-            link_at_iter(&iter_http).as_deref(),
-            Some("http://rust-lang.org")
-        );
-    }
-
-    #[gtk4::test]
-    fn blocks_roundtrip_headings_quote_code_divider() {
-        let table = TextTagTable::new();
-        init_tag_table(&table);
-        let buf = TextBuffer::new(Some(&table));
-
-        let original = vec![
-            Block::Heading {
-                level: 1,
-                align: TextAlign::Left,
-                spans: vec![Span {
-                    text: "Title".to_string(),
-                    ..Default::default()
-                }],
-            },
-            Block::Quote {
-                spans: vec![Span {
-                    text: "A quote".to_string(),
-                    ..Default::default()
-                }],
-            },
-            Block::Code {
-                language: None,
-                code: "let x = 1;".to_string(),
-            },
-            Block::Divider,
-        ];
-
-        load_blocks_into_buffer(&buf, &original);
-        let saved = save_buffer_to_blocks(&buf);
-        assert_eq!(saved.len(), 4);
-        assert!(matches!(saved[0], Block::Heading { level: 1, .. }));
-        assert!(matches!(saved[1], Block::Quote { .. }));
-        assert!(matches!(saved[2], Block::Code { .. }));
-        assert!(matches!(saved[3], Block::Divider));
-    }
-}
+mod tests;

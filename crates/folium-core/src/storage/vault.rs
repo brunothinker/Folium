@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::FoliumError;
-use crate::models::{Folder, Note};
+use crate::models::{Block, Folder, Note};
 use crate::storage::{read_json, write_json_atomic};
 
 /// Local vault handle managing note, folder, and trash storage.
@@ -55,6 +55,26 @@ impl Vault {
     /// Saves a note atomically inside `notes/<id>.json`.
     pub fn save_note(&self, note: &Note) -> Result<(), FoliumError> {
         write_json_atomic(&self.note_path(&note.id), note)
+    }
+
+    /// Updates title and content of an existing note, writing only if something changed.
+    /// Fails for trashed or deleted notes, so they are never written back.
+    pub fn update_note_content(
+        &self,
+        id: &str,
+        title: String,
+        blocks: Vec<Block>,
+        now_unix: i64,
+    ) -> Result<Note, FoliumError> {
+        let disk = self.load_note(id)?;
+        let mut updated = disk.clone();
+        updated.title = title;
+        updated.blocks = blocks;
+        if updated != disk {
+            updated.updated_at = now_unix;
+            self.save_note(&updated)?;
+        }
+        Ok(updated)
     }
 
     /// Loads a single active note by ID.

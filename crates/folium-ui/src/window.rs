@@ -11,7 +11,7 @@ use libadwaita::prelude::*;
 
 use crate::i18n::I18n;
 use crate::shortcuts::key_matches_shortcut;
-use crate::state::{AppState, RefreshCallback, now_unix};
+use crate::state::{AppState, RefreshCallback, flush_active_note, now_unix};
 use crate::ui::editor::{build_editor_view, install_editor_css};
 use crate::ui::settings::build_settings_view;
 use crate::ui::sidebar::{
@@ -51,6 +51,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         active_note: None,
         open_notes: Vec::new(),
         tabs_cb: Rc::new(RefCell::new(None)),
+        save_cb: Rc::new(RefCell::new(None)),
         current_folder: None,
         selected_folder_id: None,
         hovered_item: None,
@@ -690,7 +691,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     }
     {
         let stack = stack.clone();
+        let st_flush = Rc::clone(&state);
         sidebar_settings_btn.connect_clicked(move |_| {
+            flush_active_note(&st_flush);
             stack.set_visible_child_name("settings");
         });
     }
@@ -706,6 +709,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
 
         Rc::new(move |is_note: bool| {
             if is_note {
+                flush_active_note(&state);
                 let base_name = i18n.t("editor.untitled_note").to_string();
                 let default_name = {
                     let st = state.borrow();
@@ -858,7 +862,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let tv_stack = tv.preview_stack.clone();
         let tv_list = tv.list.clone();
         let tv_search = tv.search_entry.clone();
+        let st_flush = Rc::clone(&state);
         sidebar_trash_btn.connect_clicked(move |_| {
+            flush_active_note(&st_flush);
             *tp_nid.borrow_mut() = None;
             tv_stack.set_visible_child_name("empty");
             tv_list.unselect_all();
@@ -1076,26 +1082,34 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             *rebuild_tabs.borrow_mut() = Some(f);
         }
 
-        editor.save_btn.connect_clicked(move |_| {
-            let title = editor_title_entry.text().to_string();
-
-            {
+        // Writes the open note only when it differs from the copy on disk.
+        let save_active: Rc<dyn Fn()> = {
+            let state = Rc::clone(&state);
+            Rc::new(move || {
+                let title = editor_title_entry.text().to_string();
                 let mut st = state.borrow_mut();
-                let mut updated = None;
-                if let Some(ref mut note) = st.active_note {
-                    note.title = if title.trim().is_empty() {
-                        i18n.t("editor.untitled_note").to_string()
-                    } else {
-                        title
-                    };
-                    note.blocks = buffer_adapter::save_buffer_to_blocks(&editor_buffer);
-                    note.updated_at = now_unix();
-                    updated = Some(note.clone());
+                let AppState {
+                    vault, active_note, ..
+                } = &mut *st;
+                let (Some(vault), Some(note)) = (vault.as_ref(), active_note.as_mut()) else {
+                    return;
+                };
+                let title = if title.trim().is_empty() {
+                    i18n.t("editor.untitled_note").to_string()
+                } else {
+                    title
+                };
+                let blocks = buffer_adapter::save_buffer_to_blocks(&editor_buffer);
+                match vault.update_note_content(&note.id, title, blocks, now_unix()) {
+                    Ok(updated) => *note = updated,
+                    Err(err) => eprintln!("Failed to save note: {err}"),
                 }
-                if let (Some(vault), Some(note)) = (st.vault.as_ref(), updated.as_ref()) {
-                    let _ = vault.save_note(note);
-                }
-            }
+            })
+        };
+        *state.borrow().save_cb.borrow_mut() = Some(Rc::clone(&save_active));
+
+        editor.save_btn.connect_clicked(move |_| {
+            save_active();
             if !gtk4::prelude::GtkWindowExt::focus(&window_s).is_some_and(|w| w.is::<gtk4::Entry>())
             {
                 refresh();
@@ -1275,6 +1289,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 let hovered = state_k.borrow().hovered_item.clone();
                 match hovered {
                     Some((false, fid)) => {
+                        flush_active_note(&state_k);
                         let mut st = state_k.borrow_mut();
                         if let Some(ref vault) = st.vault
                             && vault.delete_folder(&fid, now_unix()).is_ok()
@@ -1309,19 +1324,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         return gtk4::glib::Propagation::Stop;
                     }
                     Some((true, nid)) => {
+                        flush_active_note(&state_k);
                         let mut st = state_k.borrow_mut();
-                        if st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str()) {
-                            let blocks = buffer_adapter::save_buffer_to_blocks(&buffer_k);
-                            let note_to_save = st.active_note.as_mut().map(|active| {
-                                active.blocks = blocks;
-                                active.clone()
-                            });
-                            if let (Some(vault), Some(note)) =
-                                (st.vault.as_ref(), note_to_save.as_ref())
-                            {
-                                let _ = vault.save_note(note);
-                            }
-                        }
                         if let Some(ref vault) = st.vault
                             && vault.trash_note(&nid, now_unix()).is_ok()
                         {
