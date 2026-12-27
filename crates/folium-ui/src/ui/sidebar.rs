@@ -193,15 +193,20 @@ pub fn start_inline_rename(
 ) {
     let entry = gtk4::Entry::builder()
         .text(current_name)
+        .width_chars(1)
         .hexpand(true)
+        .halign(gtk4::Align::Fill)
         .valign(gtk4::Align::Center)
-        .margin_top(2)
-        .margin_bottom(2)
-        .margin_end(8)
+        .margin_top(0)
+        .margin_bottom(0)
+        .margin_start(0)
+        .margin_end(0)
         .build();
+    entry.add_css_class("folium-inline-rename");
     entry.select_region(0, -1);
 
     let committed = Rc::new(RefCell::new(false));
+    let row_for_cb = row.clone();
     let on_commit = Rc::new(on_commit);
     let on_cancel = Rc::new(on_cancel);
 
@@ -209,6 +214,7 @@ pub fn start_inline_rename(
         let committed_c = Rc::clone(&committed);
         let on_commit_c = Rc::clone(&on_commit);
         let on_cancel_c = Rc::clone(&on_cancel);
+        let row_a = row_for_cb.clone();
         entry.connect_activate(move |e| {
             if *committed_c.borrow() {
                 return;
@@ -218,6 +224,7 @@ pub fn start_inline_rename(
             if let Some(root) = e.root().and_then(|r| r.downcast::<gtk4::Window>().ok()) {
                 gtk4::prelude::GtkWindowExt::set_focus(&root, None::<&gtk4::Widget>);
             }
+            row_a.set_size_request(-1, -1);
             if !text.is_empty() {
                 on_commit_c(text);
             } else {
@@ -230,6 +237,7 @@ pub fn start_inline_rename(
         let key_ctrl = gtk4::EventControllerKey::new();
         let committed_c = Rc::clone(&committed);
         let on_cancel_c = Rc::clone(&on_cancel);
+        let row_k = row_for_cb.clone();
         key_ctrl.connect_key_pressed(move |e_ctrl, key, _, _| {
             if key == gtk4::gdk::Key::Escape && !*committed_c.borrow() {
                 *committed_c.borrow_mut() = true;
@@ -240,6 +248,7 @@ pub fn start_inline_rename(
                 {
                     gtk4::prelude::GtkWindowExt::set_focus(&w, None::<&gtk4::Widget>);
                 }
+                row_k.set_size_request(-1, -1);
                 on_cancel_c();
                 return gtk4::glib::Propagation::Stop;
             }
@@ -260,11 +269,14 @@ pub fn start_inline_rename(
         let committed_c = Rc::clone(&committed);
         let on_cancel_c = Rc::clone(&on_cancel);
         let entered_l = Rc::clone(&has_entered);
+        let row_l = row_for_cb.clone();
         focus_ctrl.connect_leave(move |_| {
             if *entered_l.borrow() && !*committed_c.borrow() {
                 *committed_c.borrow_mut() = true;
                 let cancel = Rc::clone(&on_cancel_c);
+                let row_r = row_l.clone();
                 gtk4::glib::idle_add_local_once(move || {
+                    row_r.set_size_request(-1, -1);
                     cancel();
                 });
             }
@@ -272,15 +284,25 @@ pub fn start_inline_rename(
         entry.add_controller(focus_ctrl);
     }
 
+    let prev_h = row.allocated_height();
+    if prev_h > 0 {
+        row.set_size_request(-1, prev_h);
+    }
     let edit_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(6)
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
         .margin_start(12)
-        .margin_end(8)
-        .margin_top(4)
-        .margin_bottom(4)
+        .margin_end(0)
+        .margin_top(0)
+        .margin_bottom(0)
         .build();
+    edit_box.add_css_class("folium-inline-rename-box");
     let icon = gtk4::Image::from_icon_name(icon_name);
+    icon.set_hexpand(false);
+    icon.set_halign(gtk4::Align::Start);
+    icon.set_valign(gtk4::Align::Center);
     edit_box.append(&icon);
     edit_box.append(&entry);
     row.set_child(Some(&edit_box));
@@ -562,6 +584,8 @@ pub fn duplicate_selected_items(state: &Rc<RefCell<AppState>>) -> bool {
     };
     let mut folders = vault.load_folders().unwrap_or_default();
     let mut notes = vault.list_notes().unwrap_or_default();
+    let mut created_notes = Vec::new();
+    let mut created_folders = Vec::new();
     let mut did_any = false;
 
     for raw in &items {
@@ -570,9 +594,10 @@ pub fn duplicate_selected_items(state: &Rc<RefCell<AppState>>) -> bool {
                 .iter()
                 .find(|f| f.id == fid)
                 .and_then(|f| f.parent_id.clone());
-            if clone_folder_recursive(vault, &mut folders, &notes, fid, parent, true, is_pt)
-                .is_some()
+            if let Some(new_fid) =
+                clone_folder_recursive(vault, &mut folders, &notes, fid, parent, true, is_pt)
             {
+                created_folders.push(new_fid);
                 did_any = true;
             }
         } else {
@@ -591,11 +616,22 @@ pub fn duplicate_selected_items(state: &Rc<RefCell<AppState>>) -> bool {
                 cloned.created_at = now;
                 cloned.updated_at = now;
                 if vault.save_note(&cloned).is_ok() {
+                    created_notes.push(cloned.id.clone());
                     notes.push(cloned);
                     did_any = true;
                 }
             }
         }
+    }
+    drop(st);
+    if !created_notes.is_empty() || !created_folders.is_empty() {
+        push_undo(
+            state,
+            crate::state::SidebarAction::Create {
+                note_ids: created_notes,
+                folder_ids: created_folders,
+            },
+        );
     }
     did_any
 }
@@ -649,6 +685,24 @@ pub fn undo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
         }
         crate::state::SidebarAction::TrashFolder { folder_id } => {
             vault.restore_folder(&folder_id, now).is_ok()
+        }
+        crate::state::SidebarAction::TrashBatch {
+            note_ids,
+            folder_ids,
+        } => {
+            let mut ok = true;
+            for fid in &folder_ids {
+                if vault.restore_folder(fid, now).is_err() {
+                    ok = false;
+                }
+            }
+            for nid in &note_ids {
+                match vault.restore_note(nid, now) {
+                    Ok(_) | Err(folium_core::FoliumError::NoteNotFound(_)) => {}
+                    Err(_) => ok = false,
+                }
+            }
+            ok
         }
         crate::state::SidebarAction::Create {
             note_ids,
@@ -713,6 +767,23 @@ pub fn redo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
         }
         crate::state::SidebarAction::TrashFolder { folder_id } => {
             vault.delete_folder(&folder_id, now).is_ok()
+        }
+        crate::state::SidebarAction::TrashBatch {
+            note_ids,
+            folder_ids,
+        } => {
+            let mut ok = true;
+            for nid in &note_ids {
+                if vault.trash_note(nid, now).is_err() {
+                    ok = false;
+                }
+            }
+            for fid in &folder_ids {
+                if vault.delete_folder(fid, now).is_err() {
+                    ok = false;
+                }
+            }
+            ok
         }
         crate::state::SidebarAction::Create {
             note_ids,

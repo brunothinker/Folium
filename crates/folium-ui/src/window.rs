@@ -1277,79 +1277,133 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 return gtk4::glib::Propagation::Stop;
             }
 
-            let focused_is_entry = gtk4::prelude::GtkWindowExt::focus(&window_k)
+            let focused_widget = gtk4::prelude::GtkWindowExt::focus(&window_k);
+            let focused_is_entry = focused_widget
+                .as_ref()
                 .map(|w| w.is::<gtk4::Entry>())
                 .unwrap_or(false);
             let has_hovered = state_k.borrow().hovered_item.is_some();
-            if focused_is_entry || (in_text_input && !has_hovered) {
+            let is_rename_key = key_matches_shortcut(key, mods, &shortcuts.rename);
+            if focused_is_entry && is_rename_key && has_hovered {
+                gtk4::prelude::GtkWindowExt::set_focus(&window_k, None::<&gtk4::Widget>);
+            } else if focused_is_entry || (in_text_input && !has_hovered) {
                 return gtk4::glib::Propagation::Proceed;
             }
 
             if key_matches_shortcut(key, mods, &shortcuts.delete) {
-                let hovered = state_k.borrow().hovered_item.clone();
-                match hovered {
-                    Some((false, fid)) => {
-                        flush_active_note(&state_k);
+                let (hovered, selected) = {
+                    let st = state_k.borrow();
+                    (st.hovered_item.clone(), st.selected_items.clone())
+                };
+                let targets: Vec<(bool, String)> = if selected.len() > 1
+                    || hovered
+                        .as_ref()
+                        .map(|(is_note, id)| {
+                            let key = if *is_note {
+                                format!("note:{id}")
+                            } else {
+                                format!("folder:{id}")
+                            };
+                            selected.contains(&key)
+                        })
+                        .unwrap_or(false)
+                {
+                    selected
+                        .into_iter()
+                        .map(|raw| {
+                            if let Some(fid) = raw.strip_prefix("folder:") {
+                                (false, fid.to_string())
+                            } else {
+                                (true, raw.strip_prefix("note:").unwrap_or(&raw).to_string())
+                            }
+                        })
+                        .collect()
+                } else if let Some(h) = hovered {
+                    vec![h]
+                } else {
+                    Vec::new()
+                };
+
+                if !targets.is_empty() {
+                    flush_active_note(&state_k);
+                    let mut trashed_note_ids = Vec::new();
+                    let mut trashed_folder_ids = Vec::new();
+                    let mut cleared_active = false;
+                    let mut next_open_note: Option<Note> = None;
+
+                    {
                         let mut st = state_k.borrow_mut();
-                        if let Some(ref vault) = st.vault
-                            && vault.delete_folder(&fid, now_unix()).is_ok()
-                        {
-                            st.undo_stack
-                                .push(crate::state::SidebarAction::TrashFolder {
-                                    folder_id: fid.clone(),
-                                });
-                            st.redo_stack.clear();
+                        let now = now_unix();
+                        for (is_note, id) in targets {
+                            if is_note {
+                                if let Some(ref vault) = st.vault
+                                    && vault.trash_note(&id, now).is_ok()
+                                {
+                                    trashed_note_ids.push(id.clone());
+                                }
+                                st.open_notes.retain(|(oid, _)| oid != &id);
+                                if st.active_note.as_ref().map(|n| n.id.as_str())
+                                    == Some(id.as_str())
+                                {
+                                    cleared_active = true;
+                                }
+                            } else {
+                                if let Some(ref vault) = st.vault
+                                    && vault.delete_folder(&id, now).is_ok()
+                                {
+                                    trashed_folder_ids.push(id.clone());
+                                }
+                                if st.current_folder.as_deref() == Some(id.as_str()) {
+                                    st.current_folder = None;
+                                }
+                                if st.selected_folder_id.as_deref() == Some(id.as_str()) {
+                                    st.selected_folder_id = None;
+                                }
+                                st.expanded_folders.remove(&id);
+                            }
                         }
-                        if st.current_folder.as_deref() == Some(fid.as_str()) {
-                            st.current_folder = None;
-                        }
-                        if st.selected_folder_id.as_deref() == Some(fid.as_str()) {
-                            st.selected_folder_id = None;
-                        }
-                        st.expanded_folders.remove(&fid);
-                        let active_still_exists = st
-                            .active_note
-                            .as_ref()
-                            .and_then(|n| st.vault.as_ref().and_then(|v| v.load_note(&n.id).ok()))
-                            .is_some();
-                        if !active_still_exists {
-                            st.active_note = None;
-                            drop(st);
-                            title_entry_k.set_text("");
-                            buffer_k.set_text("");
-                        } else {
-                            drop(st);
-                        }
-                        refresh_k();
-                        return gtk4::glib::Propagation::Stop;
-                    }
-                    Some((true, nid)) => {
-                        flush_active_note(&state_k);
-                        let mut st = state_k.borrow_mut();
-                        if let Some(ref vault) = st.vault
-                            && vault.trash_note(&nid, now_unix()).is_ok()
-                        {
-                            st.undo_stack.push(crate::state::SidebarAction::TrashNote {
-                                note_id: nid.clone(),
+
+                        if !trashed_note_ids.is_empty() || !trashed_folder_ids.is_empty() {
+                            st.undo_stack.push(crate::state::SidebarAction::TrashBatch {
+                                note_ids: trashed_note_ids,
+                                folder_ids: trashed_folder_ids,
                             });
                             st.redo_stack.clear();
                         }
-                        let cleared_active =
-                            st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str());
+
                         if cleared_active {
                             st.active_note = None;
+                            if let Some((next_id, _)) = st.open_notes.last().cloned()
+                                && let Some(ref vault) = st.vault
+                                && let Ok(n) = vault.load_note(&next_id)
+                            {
+                                st.active_note = Some(n.clone());
+                                next_open_note = Some(n);
+                            }
+                        } else if let Some(ref active) = st.active_note.clone()
+                            && let Some(ref vault) = st.vault
+                            && vault.load_note(&active.id).is_err()
+                        {
+                            st.open_notes.retain(|(oid, _)| oid != &active.id);
+                            st.active_note = None;
+                            cleared_active = true;
                         }
-                        drop(st);
-                        if cleared_active {
-                            title_entry_k.set_text("");
-                            buffer_k.set_text("");
-                        }
-                        refresh_k();
-                        return gtk4::glib::Propagation::Stop;
                     }
-                    None => {
-                        // Do not delete the active note when not hovering a sidebar item.
+
+                    if let Some(n) = next_open_note {
+                        title_entry_k.set_text(&n.title);
+                        crate::buffer_adapter::load_blocks_into_buffer(&buffer_k, &n.blocks);
+                    } else if cleared_active {
+                        title_entry_k.set_text("");
+                        buffer_k.set_text("");
                     }
+
+                    let tabs_cb = state_k.borrow().tabs_cb.clone();
+                    if let Some(ref f) = *tabs_cb.borrow() {
+                        f();
+                    }
+                    refresh_k();
+                    return gtk4::glib::Propagation::Stop;
                 }
             }
 

@@ -24,6 +24,10 @@ pub enum SidebarAction {
     TrashFolder {
         folder_id: String,
     },
+    TrashBatch {
+        note_ids: Vec<String>,
+        folder_ids: Vec<String>,
+    },
     Create {
         note_ids: Vec<String>,
         folder_ids: Vec<String>,

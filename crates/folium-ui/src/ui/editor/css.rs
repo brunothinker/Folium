@@ -285,8 +285,49 @@ pub fn install_editor_css() {
         }
         
 
+        entry.folium-inline-rename,
+        entry.folium-inline-rename:focus,
+        entry.folium-inline-rename:focus-within {
+            border-top-width: 0;
+            border-bottom-width: 0;
+            outline-style: none;
+            box-shadow: none;
+        }
+        .sidebar-compact entry.folium-inline-rename,
+        .sidebar-compact .folium-sidebar entry.folium-inline-rename {
+            min-height: 22px;
+            padding: 0 6px;
+            margin: 0;
+            font-size: 0.90em;
+        }
+        .sidebar-medium entry.folium-inline-rename,
+        .sidebar-medium .folium-sidebar entry.folium-inline-rename {
+            min-height: 26px;
+            padding: 0 6px;
+            margin: 0;
+            font-size: 1.00em;
+        }
+        .sidebar-large entry.folium-inline-rename,
+        .sidebar-large .folium-sidebar entry.folium-inline-rename {
+            min-height: 30px;
+            padding: 0 8px;
+            margin: 0;
+            font-size: 1.12em;
+        }
 
-
+        .folium-inline-rename-box {
+            margin: 0;
+            padding: 0;
+        }
+        .sidebar-compact .folium-inline-rename-box {
+            min-height: 22px;
+        }
+        .sidebar-medium .folium-inline-rename-box {
+            min-height: 26px;
+        }
+        .sidebar-large .folium-inline-rename-box {
+            min-height: 30px;
+        }
         .folium-title-entry {
             background-color: transparent;
             border: 1px solid alpha(@window_fg_color, 0.14);
