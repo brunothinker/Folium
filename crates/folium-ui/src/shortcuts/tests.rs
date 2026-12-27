@@ -61,7 +61,6 @@ fn conflict_detects_duplicates_except_on_the_same_action() {
 }
 
 #[test]
-#[ignore = "bug: captured 'Ctrl+minus' is not seen as equal to the default 'Ctrl+-'"]
 fn captured_minus_conflicts_with_default_zoom_out() {
     let captured = format_captured_shortcut(Key::minus, CTRL).unwrap();
     let entries = [("zoom_out", "Ctrl+-")];

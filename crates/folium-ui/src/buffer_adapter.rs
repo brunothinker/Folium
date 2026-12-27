@@ -312,6 +312,7 @@ pub fn autolink_buffer(buffer: &TextBuffer) {
         if !line_end.ends_line() {
             line_end.forward_to_line_end();
         }
+        remove_tags_with_prefix(buffer, &line_start, &line_end, "link:");
         let text = buffer.text(&line_start, &line_end, false).to_string();
         let mut search_from = 0usize;
         while search_from < text.len() {
@@ -1359,10 +1360,16 @@ pub fn handle_list_enter(buffer: &TextBuffer) -> bool {
         if !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()) {
             let n: usize = head.parse().unwrap_or(1);
             Some((dot_pos + 2, format!("{}. ", n + 1)))
-        } else if !head.is_empty() && head.bytes().all(|b| b.is_ascii_lowercase()) {
+        } else if !head.is_empty()
+            && head.len() <= 2
+            && head.bytes().all(|b| b.is_ascii_lowercase())
+        {
             let idx = alpha_to_index(head, false).unwrap_or(1);
             Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, false))))
-        } else if !head.is_empty() && head.bytes().all(|b| b.is_ascii_uppercase()) {
+        } else if !head.is_empty()
+            && head.len() <= 2
+            && head.bytes().all(|b| b.is_ascii_uppercase())
+        {
             let idx = alpha_to_index(head, true).unwrap_or(1);
             Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, true))))
         } else {

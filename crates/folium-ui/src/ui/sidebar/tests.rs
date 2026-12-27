@@ -189,7 +189,6 @@ fn undo_with_empty_history_does_nothing() {
 }
 
 #[test]
-#[ignore = "bug: undo does not remove pasted folders"]
 fn pasted_folder_can_be_undone() {
     let fx = Fixture::new();
     let a = fx.folder("A", None);

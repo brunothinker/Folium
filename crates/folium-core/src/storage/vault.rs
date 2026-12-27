@@ -397,7 +397,10 @@ impl Vault {
             if path.extension().and_then(|ext| ext.to_str()) == Some("json")
                 && path.file_name().and_then(|n| n.to_str()) != Some("folders.json")
             {
-                notes.push(read_json::<Note>(&path)?);
+                match read_json::<Note>(&path) {
+                    Ok(note) => notes.push(note),
+                    Err(err) => eprintln!("Skipping corrupt note {}: {err}", path.display()),
+                }
             }
         }
 

@@ -487,7 +487,7 @@ pub fn paste_items_into(
     let mut folders = vault.load_folders().unwrap_or_default();
     let mut notes = vault.list_notes().unwrap_or_default();
     let mut created_notes = Vec::new();
-    let created_folders = Vec::new();
+    let mut created_folders = Vec::new();
     let mut did_any = false;
 
     for raw in items {
@@ -506,9 +506,10 @@ pub fn paste_items_into(
                 target_folder_id.clone()
             };
             let same_parent = src_parent == dest;
-            if clone_folder_recursive(vault, &mut folders, &notes, fid, dest, same_parent, is_pt)
-                .is_some()
+            if let Some(new_fid) =
+                clone_folder_recursive(vault, &mut folders, &notes, fid, dest, same_parent, is_pt)
             {
+                created_folders.push(new_fid);
                 did_any = true;
             }
         } else {

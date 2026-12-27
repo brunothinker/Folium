@@ -234,7 +234,6 @@ fn autolink_ignores_trailing_punctuation() {
 }
 
 #[gtk4::test]
-#[ignore = "bug: a link typed gradually opens the first partial URL"]
 fn link_typed_in_steps_points_to_the_full_url() {
     let buf = buffer("http://ex");
     autolink_buffer(&buf);
@@ -247,7 +246,6 @@ fn link_typed_in_steps_points_to_the_full_url() {
 }
 
 #[gtk4::test]
-#[ignore = "bug: 'casa. ' is treated as an alphabetical list item"]
 fn a_sentence_ending_in_a_word_is_not_a_list() {
     let buf = buffer("casa. Depois");
     buf.place_cursor(&buf.end_iter());

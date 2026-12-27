@@ -182,7 +182,6 @@ fn permanently_deleting_a_folder_removes_subfolders_and_notes() {
 }
 
 #[test]
-#[ignore = "bug: one corrupt file makes the whole note list fail"]
 fn a_corrupt_note_does_not_hide_the_others() {
     let t = TempVault::new();
     t.note("good", None, 10);

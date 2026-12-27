@@ -216,24 +216,6 @@ pub fn build_editor_view(
     let last_snapshot: Rc<RefCell<Vec<Block>>> =
         Rc::new(RefCell::new(buffer_adapter::save_buffer_to_blocks(&buffer)));
 
-    let find_diff_offset = |a: &str, b: &str| -> i32 {
-        let a_chars: Vec<char> = a.chars().collect();
-        let b_chars: Vec<char> = b.chars().collect();
-        let mut prefix = 0usize;
-        while prefix < a_chars.len() && prefix < b_chars.len() && a_chars[prefix] == b_chars[prefix]
-        {
-            prefix += 1;
-        }
-        let mut suffix = 0usize;
-        while suffix < (a_chars.len() - prefix)
-            && suffix < (b_chars.len() - prefix)
-            && a_chars[a_chars.len() - 1 - suffix] == b_chars[b_chars.len() - 1 - suffix]
-        {
-            suffix += 1;
-        }
-        (b_chars.len() - suffix) as i32
-    };
-
     let find_scrolled = |tv: &gtk4::TextView| -> Option<gtk4::ScrolledWindow> {
         let mut parent = tv.parent();
         while let Some(w) = parent {
@@ -1692,5 +1674,47 @@ impl EditorView {
                 btn.set_tooltip_text(Some(&format_tip(label, shortcut)));
             }
         }
+    }
+}
+
+/// Computes the cursor offset in `new_text` right after the changed span relative to `old_text`.
+pub(crate) fn find_diff_offset(old_text: &str, new_text: &str) -> i32 {
+    let a_chars: Vec<char> = old_text.chars().collect();
+    let b_chars: Vec<char> = new_text.chars().collect();
+    let mut prefix = 0usize;
+    while prefix < a_chars.len() && prefix < b_chars.len() && a_chars[prefix] == b_chars[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < (a_chars.len() - prefix)
+        && suffix < (b_chars.len() - prefix)
+        && a_chars[a_chars.len() - 1 - suffix] == b_chars[b_chars.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    if b_chars.len() < a_chars.len() {
+        prefix.max(b_chars.len() - suffix) as i32
+    } else {
+        (b_chars.len() - suffix) as i32
+    }
+}
+
+#[cfg(test)]
+mod undo_offset_tests {
+    use super::find_diff_offset;
+
+    #[test]
+    fn cursor_lands_at_end_of_change_for_undo_and_redo() {
+        // Undo typing a single character at the end.
+        assert_eq!(find_diff_offset("hello!", "hello"), 5);
+        // Redo typing a single character at the end.
+        assert_eq!(find_diff_offset("hello", "hello!"), 6);
+        // Undo inserting in the middle.
+        assert_eq!(find_diff_offset("abXYZcd", "abcd"), 2);
+        // Redo inserting in the middle.
+        assert_eq!(find_diff_offset("abcd", "abXYZcd"), 5);
+        // Repeated characters at the end.
+        assert_eq!(find_diff_offset("aaaa", "aaa"), 3);
+        assert_eq!(find_diff_offset("aaa", "aaaa"), 4);
     }
 }

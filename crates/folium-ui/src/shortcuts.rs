@@ -109,7 +109,14 @@ pub fn normalize_shortcut(shortcut: &str) -> String {
             "ctrl" | "control" => ctrl = true,
             "shift" => shift = true,
             "alt" => alt = true,
-            other => key_part = other.to_ascii_lowercase(),
+            other => {
+                key_part = match other.to_ascii_lowercase().as_str() {
+                    "minus" | "kp_subtract" => "-".to_string(),
+                    "equal" | "kp_equal" => "=".to_string(),
+                    "plus" | "kp_add" => "+".to_string(),
+                    s => s.to_string(),
+                };
+            }
         }
     }
 
