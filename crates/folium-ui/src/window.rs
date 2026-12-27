@@ -1016,6 +1016,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         let sb_c = save_btn_t.clone();
                         let te_c = title_entry_t.clone();
                         let buf_c = buffer_t.clone();
+                        let cstk_c = content_stack_t.clone();
                         let ref_c = Rc::clone(&refresh_t);
                         let reb_c = Rc::clone(&rebuild_ref);
                         close_btn.connect_clicked(move |_| {
@@ -1054,6 +1055,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                                 } else {
                                     te_c.set_text("");
                                     buf_c.set_text("");
+                                    cstk_c.set_visible_child_name("welcome");
                                 }
                                 ref_c();
                             }
@@ -1128,6 +1130,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let window_k = window.clone();
         let title_entry_k = editor.title_entry.clone();
         let buffer_k = editor.buffer.clone();
+        let content_stack_k = content_stack.clone();
         let save_btn_k = editor.save_btn.clone();
         let active_fmt_k = Rc::clone(&editor.active_format);
         let fmt_ov_k = Rc::clone(&editor.format_override);
@@ -1396,6 +1399,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     } else if cleared_active {
                         title_entry_k.set_text("");
                         buffer_k.set_text("");
+                        content_stack_k.set_visible_child_name("welcome");
                     }
 
                     let tabs_cb = state_k.borrow().tabs_cb.clone();

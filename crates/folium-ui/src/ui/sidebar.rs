@@ -1275,32 +1275,65 @@ pub fn populate_tree_level(
         let f_state_del = Rc::clone(state);
         let f_refresh_del = Rc::clone(refresh_self);
         let f_pop_del = f_popover.clone();
+        let f_cs_del = content_stack.clone();
+        let f_te_del = editor_title_entry.clone();
+        let f_buf_del = editor_buffer.clone();
         f_delete_btn.connect_clicked(move |_| {
             f_pop_del.popdown();
             flush_active_note(&f_state_del);
-            let mut st = f_state_del.borrow_mut();
-            if let Some(ref vault) = st.vault
-                && vault.delete_folder(&f_id_del, now_unix()).is_ok()
+            let mut cleared_active = false;
+            let mut next_open_note: Option<Note> = None;
             {
-                st.undo_stack
-                    .push(crate::state::SidebarAction::TrashFolder {
-                        folder_id: f_id_del.clone(),
-                    });
-                st.redo_stack.clear();
+                let mut st = f_state_del.borrow_mut();
+                if let Some(ref vault) = st.vault
+                    && vault.delete_folder(&f_id_del, now_unix()).is_ok()
+                {
+                    st.undo_stack
+                        .push(crate::state::SidebarAction::TrashFolder {
+                            folder_id: f_id_del.clone(),
+                        });
+                    st.redo_stack.clear();
+                }
+                if st.current_folder.as_deref() == Some(f_id_del.as_str()) {
+                    st.current_folder = None;
+                }
+                st.expanded_folders.remove(&f_id_del);
+                let alive_open: Vec<(String, String)> = st
+                    .open_notes
+                    .iter()
+                    .filter(|(id, _)| st.vault.as_ref().is_some_and(|v| v.load_note(id).is_ok()))
+                    .cloned()
+                    .collect();
+                st.open_notes = alive_open;
+                let active_still_exists = st
+                    .active_note
+                    .as_ref()
+                    .and_then(|n| st.vault.as_ref().and_then(|v| v.load_note(&n.id).ok()))
+                    .is_some();
+                if !active_still_exists {
+                    st.active_note = None;
+                    cleared_active = true;
+                    if let Some((next_id, _)) = st.open_notes.last().cloned()
+                        && let Some(ref vault) = st.vault
+                        && let Ok(n) = vault.load_note(&next_id)
+                    {
+                        st.active_note = Some(n.clone());
+                        next_open_note = Some(n);
+                    }
+                }
             }
-            if st.current_folder.as_deref() == Some(f_id_del.as_str()) {
-                st.current_folder = None;
+            if let Some(n) = next_open_note {
+                f_te_del.set_text(&n.title);
+                crate::buffer_adapter::load_blocks_into_buffer(&f_buf_del, &n.blocks);
+            } else if cleared_active {
+                f_te_del.set_text("");
+                f_buf_del.set_text("");
+                f_cs_del.set_visible_child_name("welcome");
             }
-            st.expanded_folders.remove(&f_id_del);
-            let active_still_exists = st
-                .active_note
-                .as_ref()
-                .and_then(|n| st.vault.as_ref().and_then(|v| v.load_note(&n.id).ok()))
-                .is_some();
-            if !active_still_exists {
-                st.active_note = None;
+            let tabs_cb = f_state_del.borrow().tabs_cb.clone();
+            if let Some(ref f) = *tabs_cb.borrow() {
+                f();
             }
-            drop(st);
             if let Some(ref f) = *f_refresh_del.borrow() {
                 f();
             }
@@ -1608,22 +1641,49 @@ pub fn populate_tree_level(
         let state_del = Rc::clone(state);
         let refresh_del = Rc::clone(refresh_self);
         let pop_del = ctx_popover.clone();
+        let cs_del = content_stack.clone();
+        let te_del = editor_title_entry.clone();
+        let buf_del = editor_buffer.clone();
         ctx_delete_btn.connect_clicked(move |_| {
             pop_del.popdown();
             flush_active_note(&state_del);
-            let mut st = state_del.borrow_mut();
-            if let Some(ref vault) = st.vault
-                && vault.trash_note(&del_note_id, now_unix()).is_ok()
+            let mut cleared_active = false;
+            let mut next_open_note: Option<Note> = None;
             {
-                st.undo_stack.push(crate::state::SidebarAction::TrashNote {
-                    note_id: del_note_id.clone(),
-                });
-                st.redo_stack.clear();
+                let mut st = state_del.borrow_mut();
+                if let Some(ref vault) = st.vault
+                    && vault.trash_note(&del_note_id, now_unix()).is_ok()
+                {
+                    st.undo_stack.push(crate::state::SidebarAction::TrashNote {
+                        note_id: del_note_id.clone(),
+                    });
+                    st.redo_stack.clear();
+                }
+                st.open_notes.retain(|(oid, _)| oid != &del_note_id);
+                if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(del_note_id.as_str()) {
+                    st.active_note = None;
+                    cleared_active = true;
+                    if let Some((next_id, _)) = st.open_notes.last().cloned()
+                        && let Some(ref vault) = st.vault
+                        && let Ok(n) = vault.load_note(&next_id)
+                    {
+                        st.active_note = Some(n.clone());
+                        next_open_note = Some(n);
+                    }
+                }
             }
-            if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(del_note_id.as_str()) {
-                st.active_note = None;
+            if let Some(n) = next_open_note {
+                te_del.set_text(&n.title);
+                crate::buffer_adapter::load_blocks_into_buffer(&buf_del, &n.blocks);
+            } else if cleared_active {
+                te_del.set_text("");
+                buf_del.set_text("");
+                cs_del.set_visible_child_name("welcome");
             }
-            drop(st);
+            let tabs_cb = state_del.borrow().tabs_cb.clone();
+            if let Some(ref f) = *tabs_cb.borrow() {
+                f();
+            }
             if let Some(ref f) = *refresh_del.borrow() {
                 f();
             }
