@@ -325,14 +325,6 @@ cargo clippy --all-targets -- -D warnings
  
 Sem sessão gráfica (CI), use `xvfb-run -a cargo test`.
  
-## Bugs conhecidos com teste
- 
-- `casa. ` é tratado como item de lista por letras.
-- Link digitado aos poucos abre o endereço incompleto.
-- O conflito entre `Ctrl+-` e `Ctrl+minus` não é detectado.
-- Desfazer não remove uma pasta colada.
-- Uma nota corrompida faz a lista inteira falhar.
- 
 ## Ainda sem teste automático
  
 Janela, lixeira, configurações, menus e cliques.

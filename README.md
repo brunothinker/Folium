@@ -4,8 +4,8 @@
 
 **Your notes. Your disk. Zero cloud.**
 
-A fast, lightweight, local-first notes app for Ubuntu/GNOME, built with Rust and GTK4/Libadwaita.<br><br>
-![Status WIP](https://img.shields.io/badge/Status-Early%20WIP-1E88E5?style=flat&labelColor=0B132B)
+A fast, lightweight, local-first notes app for Linux (Ubuntu/GNOME), built with Rust and GTK4/Libadwaita.<br><br>
+![Version v0.1.0](https://img.shields.io/badge/Version-v0.1.0-1E88E5?style=flat&labelColor=0B132B)
 ![Platform Ubuntu | GNOME](https://img.shields.io/badge/Platform-Ubuntu%20%7C%20GNOME-0D47A1?style=flat&labelColor=0B132B)
 ![Stack Rust | GTK4](https://img.shields.io/badge/Stack-Rust%20%7C%20Libadwaita-1565C0?style=flat&labelColor=0B132B)<br clear="right"/>
 
@@ -13,52 +13,34 @@ A fast, lightweight, local-first notes app for Ubuntu/GNOME, built with Rust and
 
 ## Why Folium?
 
-Inspired by Samsung Notes and built around local ownership, **Folium** keeps everything on your machine—no accounts, no sync servers, and no unnecessary bloat.
+**Folium** keeps all your notes on your machine—no accounts, no sync servers, and no unnecessary bloat.
 
-- **Local-First & Private:** User-selected vault (defaulting to `~/Documents/Notes`), zero telemetry, no cloud dependency.
+- **Local-First & Private:** Stores notes in `~/Documents/Folium` (or your localized Documents folder) with zero telemetry and no cloud dependency.
 - **Safe Persistence:** Each note is stored as a UUID JSON file with atomic writes (`.tmp` + `fsync` + `rename`) and an internal `.trash/` folder.
-- **Virtual Organization:** Cards home screen, folders/subfolders in `folders.json`, and note moves without breaking file paths.
-- **Native GNOME UX:** Collapsible sidebars, top formatting bar, keyboard shortcuts, and XDG-compliant config/cache paths.
-- **Sandbox-Ready:** Structured early for Flatpak (`org.gnome.Platform`) packaging.
+- **Virtual Organization:** Nested folders/subfolders in `folders.json`, drag-and-drop, copy/paste/duplicate, and undo/redo without breaking file paths.
+- **Native GNOME UX:** Collapsible sidebar, open-note tabs, formatting toolbar, customizable keyboard shortcuts, and localization (`en`, `pt-BR`).
 
 ---
 
-## What It Plans to Do
+## Features (v0.1.0)
 
 ### 🗂️ Organization & Vault
-Manage notes as cards, organize them with virtual folders, and recover deleted items safely.
-
-<details>
-<summary><strong>Vault layout & planned details</strong></summary>
-
-- **Vault Structure:** Independent `<uuid>.json` files inside `notes/`, virtual folders in `folders.json`, internal trash in `.trash/`, and an `assets/` slot reserved for future media.
-- **XDG Paths:** Global settings in `~/.config/<app>/config.toml` and a rebuildable search/listing cache under `~/.cache/<app>/index.json`.
-- **Safe Saves:** Temporary-file writes followed by `fsync` and `rename` to reduce corruption risk.
-</details>
+- **Vault Layout:** Independent `<uuid>.json` files in `notes/`, virtual folders in `folders.json`, and internal trash in `.trash/` with restore and permanent delete confirmations.
+- **Config:** `~/.config/folium/config.json` with theme, language, autosave delay, sidebar size/width, and custom shortcuts.
+- **Smart Saves:** Writes only when content actually changes, preserves folder moves made elsewhere, and flushes unsaved edits when switching notes or closing the window.
 
 ### ✍️ Editor & Formatting
-Start with a clean UI and plain-text loop, then layer rich formatting incrementally.
-
-<details>
-<summary><strong>Planned blocks & inline spans</strong></summary>
-
-- **Blocks:** `paragraph`, `heading` (1–3), `bullet_item`, `numbered_item`, `checklist_item`, `quote`, `code`, `divider`, and a reserved `image` variant.
-- **Inline Spans:** Non-overlapping runs supporting `text`, `bold`, `italic`, `underline`, `strikethrough`, `color`, `highlight`, `font_size`, and `link`.
-- **Adapter Boundary:** `buffer_adapter.rs` translates between `GtkTextBuffer` and `Vec<Block>` / `Vec<Span>`.
-</details>
-
-### 🧭 Non-Goals (MVP)
-- Mobile app.
-- Built-in cloud sync (OAuth / Google Drive).
-- Embedded binary images/attachments.
-- Native Markdown/Obsidian format compatibility.
+- **Rich Text:** Bold, italic, underline, strikethrough, text/background colors (with recent colors & custom picker), font family, font size, alignment, bullets, numbered lists, checklists, quotes, code blocks, dividers, and autolinks.
+- **Page Experience:** A4-proportioned page canvas, zoom (50%–250%), inline find-in-note (`Ctrl+F`), custom caret, and snapshot-based undo/redo (up to 100 steps).
 
 ---
 
-## Architecture & Stack
+## Architecture & Development
 
-- **Language:** Rust (Cargo Workspace)
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the crate layout, save flow, and module breakdown.
+
+- **Language:** Rust (Cargo Workspace: `folium-core` + `folium-ui`)
 - **UI:** `gtk4-rs` + `libadwaita`
-- **Persistence:** `serde` + `serde_json`, `thiserror`, `uuid`
-- **Paths:** `dirs` (XDG)
-- **Packaging:** Flatpak (`org.gnome.Platform`)
+- **Persistence:** `serde`, `serde_json`, `thiserror`, `uuid`, `dirs`
+
+Run with `cargo run`, run tests with `cargo test --workspace` (or `xvfb-run -a cargo test --workspace` without a graphical session), and lint with `cargo clippy --all-targets -- -D warnings`.
