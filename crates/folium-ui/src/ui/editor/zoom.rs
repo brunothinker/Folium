@@ -84,15 +84,17 @@ pub fn build_zoom_controls(
             let scaled_width = (794.0 * render_scale).round() as i32;
             pf.set_width_request(scaled_width);
 
-            let scaled_margin = (56.0 * render_scale).round() as i32;
+            let scaled_margin = (96.0 * render_scale).round() as i32;
             tv.set_top_margin(scaled_margin);
             tv.set_bottom_margin(scaled_margin);
             tv.set_left_margin(scaled_margin);
             tv.set_right_margin(scaled_margin);
 
-            let pt = (12.0 * render_scale).round();
-            zcss.load_from_data(&format!(".folium-page-view {{ font-size: {pt}pt; }}"));
-            buffer_adapter::scale_font_tags(&zbuf, render_scale);
+            const CONTENT_FONT_SCALE: f64 = 66.0 / 74.0;
+            let font_scale = render_scale * CONTENT_FONT_SCALE;
+            let pt = 12.0 * font_scale;
+            zcss.load_from_data(&format!(".folium-page-view {{ font-size: {pt:.2}pt; }}"));
+            buffer_adapter::scale_font_tags(&zbuf, font_scale);
             let inner_width = (scaled_width - 2 * scaled_margin).max(1);
             buffer_adapter::sync_divider_widgets(&tv, inner_width);
 
@@ -106,10 +108,16 @@ pub fn build_zoom_controls(
     {
         let tv_sync = text_view.clone();
         let pf_sync = page_frame.clone();
+        let sync_pending = std::rc::Rc::new(std::cell::Cell::new(false));
         buffer.connect_changed(move |_| {
+            if sync_pending.replace(true) {
+                return;
+            }
             let tv_i = tv_sync.clone();
             let pf_i = pf_sync.clone();
+            let pending_i = std::rc::Rc::clone(&sync_pending);
             gtk4::glib::idle_add_local_once(move || {
+                pending_i.set(false);
                 let w = pf_i.width_request();
                 let inner = (w - tv_i.left_margin() - tv_i.right_margin()).max(1);
                 buffer_adapter::sync_divider_widgets(&tv_i, inner);

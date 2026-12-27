@@ -216,6 +216,51 @@ pub fn build_editor_view(
     let last_snapshot: Rc<RefCell<Vec<Block>>> =
         Rc::new(RefCell::new(buffer_adapter::save_buffer_to_blocks(&buffer)));
 
+    let find_diff_offset = |a: &str, b: &str| -> i32 {
+        let a_chars: Vec<char> = a.chars().collect();
+        let b_chars: Vec<char> = b.chars().collect();
+        let mut prefix = 0usize;
+        while prefix < a_chars.len() && prefix < b_chars.len() && a_chars[prefix] == b_chars[prefix]
+        {
+            prefix += 1;
+        }
+        let mut suffix = 0usize;
+        while suffix < (a_chars.len() - prefix)
+            && suffix < (b_chars.len() - prefix)
+            && a_chars[a_chars.len() - 1 - suffix] == b_chars[b_chars.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        (b_chars.len() - suffix) as i32
+    };
+
+    let find_scrolled = |tv: &gtk4::TextView| -> Option<gtk4::ScrolledWindow> {
+        let mut parent = tv.parent();
+        while let Some(w) = parent {
+            if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                return Some(sw);
+            }
+            parent = w.parent();
+        }
+        None
+    };
+
+    let sync_dividers_now = |tv: &gtk4::TextView| {
+        let mut p = tv.parent();
+        let mut inner = 600;
+        while let Some(w) = p {
+            if w.has_css_class("folium-page") {
+                let wr = w.width_request();
+                if wr > 0 {
+                    inner = (wr - tv.left_margin() - tv.right_margin()).max(1);
+                }
+                break;
+            }
+            p = w.parent();
+        }
+        buffer_adapter::sync_divider_widgets(tv, inner);
+    };
+
     let do_undo: Rc<dyn Fn()> = {
         let buf = buffer.clone();
         let tv = text_view.clone();
@@ -228,15 +273,45 @@ pub fn build_editor_view(
             if let Some(blocks) = prev {
                 let current = buffer_adapter::save_buffer_to_blocks(&buf);
                 rs.borrow_mut().push(current);
-                let cursor_off = buf.cursor_position();
+                let old_text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string();
+                let saved_scroll = find_scrolled(&tv).map(|sw| sw.vadjustment().value());
                 *flag.borrow_mut() = true;
                 buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                sync_dividers_now(&tv);
+                let new_text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string();
+                let diff_off = find_diff_offset(&old_text, &new_text);
                 let max_off = buf.end_iter().offset();
-                let target_iter = buf.iter_at_offset(cursor_off.clamp(0, max_off));
+                let target_iter = buf.iter_at_offset(diff_off.clamp(0, max_off));
                 buf.place_cursor(&target_iter);
                 *last.borrow_mut() = blocks;
                 *flag.borrow_mut() = false;
-                tv.queue_draw();
+                if let Some(val) = saved_scroll {
+                    if let Some(sw) = find_scrolled(&tv) {
+                        let vadj = sw.vadjustment();
+                        let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                        vadj.set_value(val.clamp(0.0, max_v));
+                    }
+                    let tv_s = tv.clone();
+                    gtk4::glib::idle_add_local_once(move || {
+                        let mut p = tv_s.parent();
+                        while let Some(w) = p {
+                            if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                                let vadj = sw.vadjustment();
+                                let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                                vadj.set_value(val.clamp(0.0, max_v));
+                                break;
+                            }
+                            p = w.parent();
+                        }
+                        tv_s.queue_draw();
+                    });
+                } else {
+                    tv.queue_draw();
+                }
             }
             tv.grab_focus();
         })
@@ -254,15 +329,45 @@ pub fn build_editor_view(
             if let Some(blocks) = next {
                 let current = buffer_adapter::save_buffer_to_blocks(&buf);
                 us.borrow_mut().push(current);
-                let cursor_off = buf.cursor_position();
+                let old_text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string();
+                let saved_scroll = find_scrolled(&tv).map(|sw| sw.vadjustment().value());
                 *flag.borrow_mut() = true;
                 buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                sync_dividers_now(&tv);
+                let new_text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string();
+                let diff_off = find_diff_offset(&old_text, &new_text);
                 let max_off = buf.end_iter().offset();
-                let target_iter = buf.iter_at_offset(cursor_off.clamp(0, max_off));
+                let target_iter = buf.iter_at_offset(diff_off.clamp(0, max_off));
                 buf.place_cursor(&target_iter);
                 *last.borrow_mut() = blocks;
                 *flag.borrow_mut() = false;
-                tv.queue_draw();
+                if let Some(val) = saved_scroll {
+                    if let Some(sw) = find_scrolled(&tv) {
+                        let vadj = sw.vadjustment();
+                        let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                        vadj.set_value(val.clamp(0.0, max_v));
+                    }
+                    let tv_s = tv.clone();
+                    gtk4::glib::idle_add_local_once(move || {
+                        let mut p = tv_s.parent();
+                        while let Some(w) = p {
+                            if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                                let vadj = sw.vadjustment();
+                                let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                                vadj.set_value(val.clamp(0.0, max_v));
+                                break;
+                            }
+                            p = w.parent();
+                        }
+                        tv_s.queue_draw();
+                    });
+                } else {
+                    tv.queue_draw();
+                }
             }
             tv.grab_focus();
         })
@@ -559,12 +664,14 @@ pub fn build_editor_view(
     let sync_color_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
     let sync_align_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
     let sync_font_size_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
+    let sync_font_family_ui_slot: SyncUiSlot = Rc::new(RefCell::new(None));
     let sync_format_ui: Rc<dyn Fn()> = {
         let af = Rc::clone(&active_format);
         let btns = inline_btns.clone();
         let color_sync_slot = Rc::clone(&sync_color_ui_slot);
         let align_sync_slot = Rc::clone(&sync_align_ui_slot);
         let font_size_sync_slot = Rc::clone(&sync_font_size_ui_slot);
+        let font_family_sync_slot = Rc::clone(&sync_font_family_ui_slot);
         Rc::new(move || {
             let fmt = af.borrow();
             for (tag, btn) in &btns {
@@ -589,6 +696,9 @@ pub fn build_editor_view(
             }
             if let Some(ref sync_sz) = *font_size_sync_slot.borrow() {
                 sync_sz();
+            }
+            if let Some(ref sync_ff) = *font_family_sync_slot.borrow() {
+                sync_ff();
             }
         })
     };
@@ -698,14 +808,16 @@ pub fn build_editor_view(
                 return;
             }
             let off = buf.cursor_position();
-            if off > 0 {
+            let fmt = if off > 0 {
                 let mut prev = buf.iter_at_offset(off);
                 prev.backward_char();
-                let fmt = buffer_adapter::ActiveFormat::from_iter(&prev);
-                *sz.borrow_mut() = fmt.font_size;
-                *af.borrow_mut() = fmt;
-                sync_cpn();
-            }
+                buffer_adapter::ActiveFormat::from_iter(&prev)
+            } else {
+                buffer_adapter::ActiveFormat::default()
+            };
+            *sz.borrow_mut() = fmt.font_size;
+            *af.borrow_mut() = fmt;
+            sync_cpn();
         });
     }
     let btn_font_dec = make_tb_btn("value-decrease-symbolic", "toolbar.font_dec");
@@ -1292,12 +1404,35 @@ pub fn build_editor_view(
             let buf = buffer.clone();
             let tv = text_view.clone();
             let pop = font_pop.clone();
+            let fl_sync = font_label.clone();
+            let af_sync = Rc::clone(&active_format);
+            *sync_font_family_ui_slot.borrow_mut() = Some(Rc::new(move || {
+                let fam = af_sync
+                    .borrow()
+                    .font_family
+                    .clone()
+                    .unwrap_or_else(|| "Sans".to_string());
+                fl_sync.set_label(&fam);
+            }));
+
             let fl = font_label.clone();
             let rec = Rc::clone(&record_snapshot);
             let af = Rc::clone(&active_format);
             let ov = Rc::clone(&format_override);
             let fam = family.clone();
             item.connect_clicked(move |_| {
+                let saved_scroll = {
+                    let mut p = tv.parent();
+                    let mut found = None;
+                    while let Some(w) = p {
+                        if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                            found = Some(sw.vadjustment().value());
+                            break;
+                        }
+                        p = w.parent();
+                    }
+                    found
+                };
                 af.borrow_mut().font_family = Some(fam.clone());
                 *ov.borrow_mut() = true;
                 buffer_adapter::apply_font_family(&buf, &fam);
@@ -1305,6 +1440,21 @@ pub fn build_editor_view(
                 rec();
                 pop.popdown();
                 tv.grab_focus();
+                if let Some(val) = saved_scroll {
+                    let tv_s = tv.clone();
+                    gtk4::glib::idle_add_local_once(move || {
+                        let mut p = tv_s.parent();
+                        while let Some(w) = p {
+                            if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                                let vadj = sw.vadjustment();
+                                let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                                vadj.set_value(val.clamp(0.0, max_v));
+                                break;
+                            }
+                            p = w.parent();
+                        }
+                    });
+                }
             });
             font_list.append(&item);
         }
@@ -1442,6 +1592,16 @@ pub fn build_editor_view(
         zoom_out_btn,
         zoom_reset_btn,
     } = zoom::build_zoom_controls(&buffer, &text_view, i18n);
+    {
+        let click = gtk4::GestureClick::new();
+        click.set_propagation_phase(gtk4::PropagationPhase::Bubble);
+        let ov = Rc::clone(&format_override);
+        click.connect_pressed(move |_, _, _, _| {
+            *ov.borrow_mut() = false;
+        });
+        text_view.add_controller(click);
+    }
+
     let _reset_caret_blink =
         caret::install_custom_caret(&overlay, &buffer, &text_view, &current_font_size, &zoom_pct);
 

@@ -197,11 +197,16 @@ pub fn install_custom_caret(
         let rb = Rc::clone(&reset_blink);
         let tv = text_view.clone();
         buffer.connect_changed(move |buf| {
+            if buffer_adapter::is_loading_buffer() {
+                return;
+            }
             rb();
             let tv_c = tv.clone();
             let buf_c = buf.clone();
             gtk4::glib::idle_add_local_once(move || {
-                scroll_caret_into_view(&tv_c, &buf_c);
+                if !buffer_adapter::is_loading_buffer() {
+                    scroll_caret_into_view(&tv_c, &buf_c);
+                }
             });
         });
     }
@@ -284,6 +289,32 @@ pub fn install_custom_caret(
             gtk4::glib::Propagation::Stop
         });
         text_view.add_controller(key_ctrl);
+    }
+
+    // Prevent GTK4 from snapping the ScrolledWindow back to offset 0 when
+    // the TextView first receives focus after scrolling a newly opened note.
+    {
+        let focus_ctrl = gtk4::EventControllerFocus::new();
+        let tv = text_view.clone();
+        focus_ctrl.connect_enter(move |_| {
+            let mut p = tv.parent();
+            let mut saved = None;
+            while let Some(w) = p {
+                if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+                    saved = Some((sw.clone(), sw.vadjustment().value()));
+                    break;
+                }
+                p = w.parent();
+            }
+            if let Some((sw, val)) = saved {
+                gtk4::glib::idle_add_local_once(move || {
+                    let vadj = sw.vadjustment();
+                    let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+                    vadj.set_value(val.clamp(0.0, max_v));
+                });
+            }
+        });
+        text_view.add_controller(focus_ctrl);
     }
 
     reset_blink
