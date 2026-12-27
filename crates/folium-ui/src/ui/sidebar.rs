@@ -184,13 +184,80 @@ fn show_note_info_dialog(
     dlg.present();
 }
 
+fn attach_rename_stack(prefix_box: &gtk4::Box, text: &str) -> gtk4::Stack {
+    let stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::Center)
+        .css_classes(["folium-rename-stack"])
+        .build();
+
+    let label = gtk4::Label::builder()
+        .label(text)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .valign(gtk4::Align::Center)
+        .css_classes(["title"])
+        .build();
+
+    let edit_slot = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::Center)
+        .css_classes(["folium-inline-rename-slot"])
+        .build();
+
+    stack.add_named(&label, Some("view"));
+    stack.add_named(&edit_slot, Some("edit"));
+    stack.set_visible_child_name("view");
+
+    // Appending the stack inside prefix_box keeps tree guides and the icon
+    // anchored in place instead of replacing the ActionRow child.
+    prefix_box.set_hexpand(true);
+    prefix_box.append(&stack);
+    stack
+}
+
+fn find_rename_stack(widget: &gtk4::Widget) -> Option<gtk4::Stack> {
+    if widget.has_css_class("folium-rename-stack") {
+        return widget.clone().downcast::<gtk4::Stack>().ok();
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if let Some(found) = find_rename_stack(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
 pub fn start_inline_rename(
     row: &adw::ActionRow,
     current_name: &str,
-    icon_name: &str,
+    _icon_name: &str,
     on_commit: impl Fn(String) + 'static,
     on_cancel: impl Fn() + 'static,
 ) {
+    let Some(stack) = find_rename_stack(row.upcast_ref::<gtk4::Widget>()) else {
+        on_cancel();
+        return;
+    };
+    let Some(edit_slot) = stack
+        .child_by_name("edit")
+        .and_then(|w| w.downcast::<gtk4::Box>().ok())
+    else {
+        on_cancel();
+        return;
+    };
+
+    while let Some(child) = edit_slot.first_child() {
+        edit_slot.remove(&child);
+    }
+
     let entry = gtk4::Entry::builder()
         .text(current_name)
         .width_chars(1)
@@ -206,15 +273,25 @@ pub fn start_inline_rename(
     entry.select_region(0, -1);
 
     let committed = Rc::new(RefCell::new(false));
-    let row_for_cb = row.clone();
     let on_commit = Rc::new(on_commit);
     let on_cancel = Rc::new(on_cancel);
+
+    let finish_view = {
+        let stack_c = stack.clone();
+        let slot_c = edit_slot.clone();
+        move || {
+            stack_c.set_visible_child_name("view");
+            while let Some(child) = slot_c.first_child() {
+                slot_c.remove(&child);
+            }
+        }
+    };
 
     {
         let committed_c = Rc::clone(&committed);
         let on_commit_c = Rc::clone(&on_commit);
         let on_cancel_c = Rc::clone(&on_cancel);
-        let row_a = row_for_cb.clone();
+        let finish_c = finish_view.clone();
         entry.connect_activate(move |e| {
             if *committed_c.borrow() {
                 return;
@@ -224,7 +301,7 @@ pub fn start_inline_rename(
             if let Some(root) = e.root().and_then(|r| r.downcast::<gtk4::Window>().ok()) {
                 gtk4::prelude::GtkWindowExt::set_focus(&root, None::<&gtk4::Widget>);
             }
-            row_a.set_size_request(-1, -1);
+            finish_c();
             if !text.is_empty() {
                 on_commit_c(text);
             } else {
@@ -237,7 +314,7 @@ pub fn start_inline_rename(
         let key_ctrl = gtk4::EventControllerKey::new();
         let committed_c = Rc::clone(&committed);
         let on_cancel_c = Rc::clone(&on_cancel);
-        let row_k = row_for_cb.clone();
+        let finish_c = finish_view.clone();
         key_ctrl.connect_key_pressed(move |e_ctrl, key, _, _| {
             if key == gtk4::gdk::Key::Escape && !*committed_c.borrow() {
                 *committed_c.borrow_mut() = true;
@@ -248,7 +325,7 @@ pub fn start_inline_rename(
                 {
                     gtk4::prelude::GtkWindowExt::set_focus(&w, None::<&gtk4::Widget>);
                 }
-                row_k.set_size_request(-1, -1);
+                finish_c();
                 on_cancel_c();
                 return gtk4::glib::Propagation::Stop;
             }
@@ -269,14 +346,14 @@ pub fn start_inline_rename(
         let committed_c = Rc::clone(&committed);
         let on_cancel_c = Rc::clone(&on_cancel);
         let entered_l = Rc::clone(&has_entered);
-        let row_l = row_for_cb.clone();
+        let finish_c = finish_view;
         focus_ctrl.connect_leave(move |_| {
             if *entered_l.borrow() && !*committed_c.borrow() {
                 *committed_c.borrow_mut() = true;
                 let cancel = Rc::clone(&on_cancel_c);
-                let row_r = row_l.clone();
+                let finish_idle = finish_c.clone();
                 gtk4::glib::idle_add_local_once(move || {
-                    row_r.set_size_request(-1, -1);
+                    finish_idle();
                     cancel();
                 });
             }
@@ -284,28 +361,8 @@ pub fn start_inline_rename(
         entry.add_controller(focus_ctrl);
     }
 
-    let prev_h = row.allocated_height();
-    if prev_h > 0 {
-        row.set_size_request(-1, prev_h);
-    }
-    let edit_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(6)
-        .hexpand(true)
-        .halign(gtk4::Align::Fill)
-        .margin_start(12)
-        .margin_end(0)
-        .margin_top(0)
-        .margin_bottom(0)
-        .build();
-    edit_box.add_css_class("folium-inline-rename-box");
-    let icon = gtk4::Image::from_icon_name(icon_name);
-    icon.set_hexpand(false);
-    icon.set_halign(gtk4::Align::Start);
-    icon.set_valign(gtk4::Align::Center);
-    edit_box.append(&icon);
-    edit_box.append(&entry);
-    row.set_child(Some(&edit_box));
+    edit_slot.append(&entry);
+    stack.set_visible_child_name("edit");
 
     let entry_focus = entry.clone();
     gtk4::glib::idle_add_local_once(move || {
@@ -995,6 +1052,7 @@ pub fn populate_tree_level(
             .activatable(true)
             .focusable(false)
             .build();
+        row.add_css_class("folium-tree-row");
 
         let prefix_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
@@ -1015,6 +1073,7 @@ pub fn populate_tree_level(
         });
         prefix_box.append(&chevron);
         prefix_box.append(&folder_icon);
+        attach_rename_stack(&prefix_box, &folder.name);
         row.add_prefix(&prefix_box);
 
         let fid_toggle = folder.id.clone();
@@ -1303,6 +1362,7 @@ pub fn populate_tree_level(
             .activatable(true)
             .focusable(false)
             .build();
+        row.add_css_class("folium-tree-row");
 
         if active_note_id == Some(note.id.as_str()) {
             row.add_css_class("active-note-row");
@@ -1319,6 +1379,7 @@ pub fn populate_tree_level(
             .icon_name("text-x-generic-symbolic")
             .build();
         prefix_box.append(&note_icon);
+        attach_rename_stack(&prefix_box, &note.title);
         row.add_prefix(&prefix_box);
 
         let accessed_ts = note.last_accessed_at.unwrap_or(note.updated_at);

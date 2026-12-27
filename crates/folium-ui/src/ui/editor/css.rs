@@ -315,18 +315,26 @@ pub fn install_editor_css() {
             font-size: 1.12em;
         }
 
-        .folium-inline-rename-box {
+
+        .folium-tree-row > box.header > box.title {
+            min-width: 0;
+            padding: 0;
+            margin: 0;
+        }
+        .folium-tree-row > box.header > box.title > label.title {
+            opacity: 0;
+            min-width: 0;
+            min-height: 0;
+            font-size: 0;
+        }
+        .folium-rename-stack {
             margin: 0;
             padding: 0;
         }
-        .sidebar-compact .folium-inline-rename-box {
-            min-height: 22px;
-        }
-        .sidebar-medium .folium-inline-rename-box {
-            min-height: 26px;
-        }
-        .sidebar-large .folium-inline-rename-box {
-            min-height: 30px;
+        .folium-rename-stack entry.folium-inline-rename {
+            min-height: 0;
+            padding: 0 4px;
+            margin: 0;
         }
         .folium-title-entry {
             background-color: transparent;
