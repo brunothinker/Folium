@@ -39,11 +39,10 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     };
     adw::StyleManager::default().set_color_scheme(adw_scheme);
     let i18n = Rc::new(I18n::load(&config.language));
-    let initial_vault = AppConfig::default_vault_path()
-        .and_then(|p| {
-            let _ = std::fs::create_dir_all(&p);
-            Vault::open(&p).ok()
-        });
+    let initial_vault = AppConfig::default_vault_path().and_then(|p| {
+        let _ = std::fs::create_dir_all(&p);
+        Vault::open(&p).ok()
+    });
 
     let state = Rc::new(RefCell::new(AppState {
         config,
@@ -1134,20 +1133,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
             {
                 let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
-                if (key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z) && !shift {
-                    if crate::ui::sidebar::undo_sidebar_action(&state_k) {
-                        refresh_k();
-                        return gtk4::glib::Propagation::Stop;
-                    }
-                }
-                if key == gtk4::gdk::Key::y
-                    || key == gtk4::gdk::Key::Y
-                    || ((key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z) && shift)
+                if (key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z)
+                    && !shift
+                    && crate::ui::sidebar::undo_sidebar_action(&state_k)
                 {
-                    if crate::ui::sidebar::redo_sidebar_action(&state_k) {
-                        refresh_k();
-                        return gtk4::glib::Propagation::Stop;
-                    }
+                    refresh_k();
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if (key == gtk4::gdk::Key::y
+                    || key == gtk4::gdk::Key::Y
+                    || ((key == gtk4::gdk::Key::z || key == gtk4::gdk::Key::Z) && shift))
+                    && crate::ui::sidebar::redo_sidebar_action(&state_k)
+                {
+                    refresh_k();
+                    return gtk4::glib::Propagation::Stop;
                 }
             }
 
@@ -1159,7 +1158,12 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 if key == gtk4::gdk::Key::v || key == gtk4::gdk::Key::V {
                     let (items, target) = {
                         let st = state_k.borrow();
-                        (st.clipboard_items.clone(), st.selected_folder_id.clone().or_else(|| st.current_folder.clone()))
+                        (
+                            st.clipboard_items.clone(),
+                            st.selected_folder_id
+                                .clone()
+                                .or_else(|| st.current_folder.clone()),
+                        )
                     };
                     if crate::ui::sidebar::paste_items_into(&state_k, &items, target) {
                         refresh_k();
@@ -1272,13 +1276,14 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 match hovered {
                     Some((false, fid)) => {
                         let mut st = state_k.borrow_mut();
-                        if let Some(ref vault) = st.vault {
-                            if vault.delete_folder(&fid, now_unix()).is_ok() {
-                                st.undo_stack.push(crate::state::SidebarAction::TrashFolder {
+                        if let Some(ref vault) = st.vault
+                            && vault.delete_folder(&fid, now_unix()).is_ok()
+                        {
+                            st.undo_stack
+                                .push(crate::state::SidebarAction::TrashFolder {
                                     folder_id: fid.clone(),
                                 });
-                                st.redo_stack.clear();
-                            }
+                            st.redo_stack.clear();
                         }
                         if st.current_folder.as_deref() == Some(fid.as_str()) {
                             st.current_folder = None;
@@ -1317,13 +1322,13 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                                 let _ = vault.save_note(note);
                             }
                         }
-                        if let Some(ref vault) = st.vault {
-                            if vault.trash_note(&nid, now_unix()).is_ok() {
-                                st.undo_stack.push(crate::state::SidebarAction::TrashNote {
-                                    note_id: nid.clone(),
-                                });
-                                st.redo_stack.clear();
-                            }
+                        if let Some(ref vault) = st.vault
+                            && vault.trash_note(&nid, now_unix()).is_ok()
+                        {
+                            st.undo_stack.push(crate::state::SidebarAction::TrashNote {
+                                note_id: nid.clone(),
+                            });
+                            st.redo_stack.clear();
                         }
                         let cleared_active =
                             st.active_note.as_ref().map(|n| n.id.as_str()) == Some(nid.as_str());

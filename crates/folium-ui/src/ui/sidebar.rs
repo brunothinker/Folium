@@ -332,7 +332,6 @@ fn make_ctx_item(label: &str, shortcut: &str, destructive: bool) -> gtk4::Button
         .build()
 }
 
-
 fn is_descendant_folder(folders: &[Folder], folder_id: &str, potential_parent: &str) -> bool {
     let mut current = Some(potential_parent);
     while let Some(cur) = current {
@@ -381,7 +380,6 @@ fn handle_single_drop(vault: &Vault, item: &str, target_folder_id: Option<String
     false
 }
 
-
 pub fn unique_name(existing: &[String], base: &str, is_copy: bool, is_pt: bool) -> String {
     let candidate = if is_copy {
         let suffix = if is_pt { "cópia" } else { "copy" };
@@ -427,7 +425,9 @@ fn clone_folder_recursive(
         .map(|f| f.name.clone())
         .collect();
     let new_name = unique_name(&sibling_names, &src.name, is_copy_name, is_pt);
-    let new_folder = vault.create_folder(&new_name, new_parent_id, now_unix()).ok()?;
+    let new_folder = vault
+        .create_folder(&new_name, new_parent_id, now_unix())
+        .ok()?;
     let new_id = new_folder.id.clone();
     folders.push(new_folder);
 
@@ -437,10 +437,21 @@ fn clone_folder_recursive(
         .map(|f| f.id.clone())
         .collect();
     for cf_id in child_folder_ids {
-        clone_folder_recursive(vault, folders, all_notes, &cf_id, Some(new_id.clone()), false, is_pt);
+        clone_folder_recursive(
+            vault,
+            folders,
+            all_notes,
+            &cf_id,
+            Some(new_id.clone()),
+            false,
+            is_pt,
+        );
     }
 
-    for n in all_notes.iter().filter(|n| n.folder_id.as_deref() == Some(source_id)) {
+    for n in all_notes
+        .iter()
+        .filter(|n| n.folder_id.as_deref() == Some(source_id))
+    {
         let mut cloned = n.clone();
         cloned.id = gtk4::glib::uuid_string_random().to_string();
         cloned.folder_id = Some(new_id.clone());
@@ -481,7 +492,10 @@ pub fn paste_items_into(
 
     for raw in items {
         if let Some(fid) = raw.strip_prefix("folder:") {
-            let src_parent = folders.iter().find(|f| f.id == fid).and_then(|f| f.parent_id.clone());
+            let src_parent = folders
+                .iter()
+                .find(|f| f.id == fid)
+                .and_then(|f| f.parent_id.clone());
             let same_parent = src_parent == target_folder_id;
             if clone_folder_recursive(
                 vault,
@@ -550,8 +564,13 @@ pub fn duplicate_selected_items(state: &Rc<RefCell<AppState>>) -> bool {
 
     for raw in &items {
         if let Some(fid) = raw.strip_prefix("folder:") {
-            let parent = folders.iter().find(|f| f.id == fid).and_then(|f| f.parent_id.clone());
-            if clone_folder_recursive(vault, &mut folders, &notes, fid, parent, true, is_pt).is_some() {
+            let parent = folders
+                .iter()
+                .find(|f| f.id == fid)
+                .and_then(|f| f.parent_id.clone());
+            if clone_folder_recursive(vault, &mut folders, &notes, fid, parent, true, is_pt)
+                .is_some()
+            {
                 did_any = true;
             }
         } else {
@@ -578,7 +597,6 @@ pub fn duplicate_selected_items(state: &Rc<RefCell<AppState>>) -> bool {
     }
     did_any
 }
-
 
 pub fn push_undo(state: &Rc<RefCell<AppState>>, action: crate::state::SidebarAction) {
     let mut st = state.borrow_mut();
@@ -629,7 +647,10 @@ pub fn undo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
         crate::state::SidebarAction::TrashFolder { folder_id } => {
             vault.restore_folder(&folder_id, now).is_ok()
         }
-        crate::state::SidebarAction::Create { note_ids, folder_ids } => {
+        crate::state::SidebarAction::Create {
+            note_ids,
+            folder_ids,
+        } => {
             for nid in &note_ids {
                 let _ = vault.trash_note(nid, now);
             }
@@ -689,7 +710,10 @@ pub fn redo_sidebar_action(state: &Rc<RefCell<AppState>>) -> bool {
         crate::state::SidebarAction::TrashFolder { folder_id } => {
             vault.delete_folder(&folder_id, now).is_ok()
         }
-        crate::state::SidebarAction::Create { note_ids, folder_ids } => {
+        crate::state::SidebarAction::Create {
+            note_ids,
+            folder_ids,
+        } => {
             for fid in &folder_ids {
                 let _ = vault.restore_folder(fid, now);
             }
@@ -768,7 +792,8 @@ fn attach_multi_select_click(row: &adw::ActionRow, key: String, state: &Rc<RefCe
             {
                 let (start, end) = if a <= b { (a, b) } else { (b, a) };
                 st.selected_items.clear();
-                for k in st.visible_order[start..=end].to_vec() {
+                for i in start..=end {
+                    let k = st.visible_order[i].clone();
                     st.selected_items.insert(k);
                 }
             } else {
@@ -803,7 +828,6 @@ fn attach_multi_select_click(row: &adw::ActionRow, key: String, state: &Rc<RefCe
     });
     row.add_controller(click);
 }
-
 
 fn attach_dynamic_drag_icon(
     drag_source: &gtk4::DragSource,
@@ -950,13 +974,22 @@ pub fn populate_tree_level(
                         let mut recorded = Vec::new();
                         for raw in note_id.lines().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                             let old_parent = if let Some(fid) = raw.strip_prefix("folder:") {
-                                folders.iter().find(|f| f.id == fid).and_then(|f| f.parent_id.clone())
+                                folders
+                                    .iter()
+                                    .find(|f| f.id == fid)
+                                    .and_then(|f| f.parent_id.clone())
                             } else {
                                 let nid = raw.strip_prefix("note:").unwrap_or(raw);
                                 vault.load_note(nid).ok().and_then(|n| n.folder_id)
                             };
-                            if old_parent != Some(fid_drop.clone()) && handle_single_drop(vault, raw, Some(fid_drop.clone())) {
-                                recorded.push((raw.to_string(), old_parent, Some(fid_drop.clone())));
+                            if old_parent != Some(fid_drop.clone())
+                                && handle_single_drop(vault, raw, Some(fid_drop.clone()))
+                            {
+                                recorded.push((
+                                    raw.to_string(),
+                                    old_parent,
+                                    Some(fid_drop.clone()),
+                                ));
                             }
                         }
                         recorded
@@ -994,14 +1027,25 @@ pub fn populate_tree_level(
         let f_drag_key = f_key;
         f_drag_src.connect_prepare(move |_, _, _| {
             let st = f_drag_state.borrow();
-            let payload = if st.selected_items.contains(&f_drag_key) && st.selected_items.len() > 1 {
-                st.selected_items.iter().cloned().collect::<Vec<_>>().join("\n")
+            let payload = if st.selected_items.contains(&f_drag_key) && st.selected_items.len() > 1
+            {
+                st.selected_items
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
             } else {
                 f_drag_key.clone()
             };
             Some(gtk4::gdk::ContentProvider::for_value(&payload.to_value()))
         });
-        attach_dynamic_drag_icon(&f_drag_src, "folder-symbolic", folder.name.clone(), format!("folder:{}", folder.id), state);
+        attach_dynamic_drag_icon(
+            &f_drag_src,
+            "folder-symbolic",
+            folder.name.clone(),
+            format!("folder:{}", folder.id),
+            state,
+        );
         row.add_controller(f_drag_src);
 
         let f_popover = gtk4::Popover::new();
@@ -1100,13 +1144,14 @@ pub fn populate_tree_level(
         f_delete_btn.connect_clicked(move |_| {
             f_pop_del.popdown();
             let mut st = f_state_del.borrow_mut();
-            if let Some(ref vault) = st.vault {
-                if vault.delete_folder(&f_id_del, now_unix()).is_ok() {
-                    st.undo_stack.push(crate::state::SidebarAction::TrashFolder {
+            if let Some(ref vault) = st.vault
+                && vault.delete_folder(&f_id_del, now_unix()).is_ok()
+            {
+                st.undo_stack
+                    .push(crate::state::SidebarAction::TrashFolder {
                         folder_id: f_id_del.clone(),
                     });
-                    st.redo_stack.clear();
-                }
+                st.redo_stack.clear();
             }
             if st.current_folder.as_deref() == Some(f_id_del.as_str()) {
                 st.current_folder = None;
@@ -1298,10 +1343,10 @@ pub fn populate_tree_level(
             ctx_paste_btn.connect_clicked(move |_| {
                 pop_ps.popdown();
                 let items = st_ps.borrow().clipboard_items.clone();
-                if paste_items_into(&st_ps, &items, target_ps.clone()) {
-                    if let Some(ref f) = *rf_ps.borrow() {
-                        f();
-                    }
+                if paste_items_into(&st_ps, &items, target_ps.clone())
+                    && let Some(ref f) = *rf_ps.borrow()
+                {
+                    f();
                 }
             });
         }
@@ -1319,10 +1364,10 @@ pub fn populate_tree_level(
                         st.selected_items.insert(k_dp.clone());
                     }
                 }
-                if duplicate_selected_items(&st_dp) {
-                    if let Some(ref f) = *rf_dp.borrow() {
-                        f();
-                    }
+                if duplicate_selected_items(&st_dp)
+                    && let Some(ref f) = *rf_dp.borrow()
+                {
+                    f();
                 }
             });
         }
@@ -1429,13 +1474,13 @@ pub fn populate_tree_level(
         ctx_delete_btn.connect_clicked(move |_| {
             pop_del.popdown();
             let mut st = state_del.borrow_mut();
-            if let Some(ref vault) = st.vault {
-                if vault.trash_note(&del_note_id, now_unix()).is_ok() {
-                    st.undo_stack.push(crate::state::SidebarAction::TrashNote {
-                        note_id: del_note_id.clone(),
-                    });
-                    st.redo_stack.clear();
-                }
+            if let Some(ref vault) = st.vault
+                && vault.trash_note(&del_note_id, now_unix()).is_ok()
+            {
+                st.undo_stack.push(crate::state::SidebarAction::TrashNote {
+                    note_id: del_note_id.clone(),
+                });
+                st.redo_stack.clear();
             }
             if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(del_note_id.as_str()) {
                 st.active_note = None;
@@ -1460,14 +1505,25 @@ pub fn populate_tree_level(
         let n_drag_key = n_key;
         drag_source.connect_prepare(move |_, _, _| {
             let st = n_drag_state.borrow();
-            let payload = if st.selected_items.contains(&n_drag_key) && st.selected_items.len() > 1 {
-                st.selected_items.iter().cloned().collect::<Vec<_>>().join("\n")
+            let payload = if st.selected_items.contains(&n_drag_key) && st.selected_items.len() > 1
+            {
+                st.selected_items
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
             } else {
                 n_drag_key.clone()
             };
             Some(gtk4::gdk::ContentProvider::for_value(&payload.to_value()))
         });
-        attach_dynamic_drag_icon(&drag_source, "text-x-generic-symbolic", note.title.clone(), format!("note:{}", note.id), state);
+        attach_dynamic_drag_icon(
+            &drag_source,
+            "text-x-generic-symbolic",
+            note.title.clone(),
+            format!("note:{}", note.id),
+            state,
+        );
         row.add_controller(drag_source);
 
         let target_parent = note.folder_id.clone();
@@ -1484,12 +1540,17 @@ pub fn populate_tree_level(
                         let mut recorded = Vec::new();
                         for raw in note_id.lines().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                             let old_parent = if let Some(fid) = raw.strip_prefix("folder:") {
-                                folders.iter().find(|f| f.id == fid).and_then(|f| f.parent_id.clone())
+                                folders
+                                    .iter()
+                                    .find(|f| f.id == fid)
+                                    .and_then(|f| f.parent_id.clone())
                             } else {
                                 let nid = raw.strip_prefix("note:").unwrap_or(raw);
                                 vault.load_note(nid).ok().and_then(|n| n.folder_id)
                             };
-                            if old_parent != target_parent && handle_single_drop(vault, raw, target_parent.clone()) {
+                            if old_parent != target_parent
+                                && handle_single_drop(vault, raw, target_parent.clone())
+                            {
                                 recorded.push((raw.to_string(), old_parent, target_parent.clone()));
                             }
                         }
