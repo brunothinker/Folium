@@ -1049,17 +1049,44 @@ fn schedule_fit_width(tv: &TextView) {
 
 fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
     let weak = tv.downgrade();
+    let pending_notify = Rc::new(RefCell::new(false));
     let update = move || {
         if let Some(tv) = weak.upgrade() {
             schedule_fit_width(&tv);
         }
     };
+    let schedule_notify = {
+        let pending = Rc::clone(&pending_notify);
+        move || {
+            if *pending.borrow() {
+                return;
+            }
+            *pending.borrow_mut() = true;
+            let pending_c = Rc::clone(&pending);
+            gtk4::glib::idle_add_local_once(move || {
+                *pending_c.borrow_mut() = false;
+                notify_table_changed();
+            });
+        }
+    };
     let update_changed = update.clone();
-    buf.connect_changed(move |_| update_changed());
+    let notify_changed = schedule_notify.clone();
+    buf.connect_changed(move |_| {
+        update_changed();
+        notify_changed();
+    });
     let update_tag_apply = update.clone();
-    buf.connect_apply_tag(move |_, _, _, _| update_tag_apply());
+    let notify_tag_apply = schedule_notify.clone();
+    buf.connect_apply_tag(move |_, _, _, _| {
+        update_tag_apply();
+        notify_tag_apply();
+    });
     let update_tag_remove = update.clone();
-    buf.connect_remove_tag(move |_, _, _, _| update_tag_remove());
+    let notify_tag_remove = schedule_notify;
+    buf.connect_remove_tag(move |_, _, _, _| {
+        update_tag_remove();
+        notify_tag_remove();
+    });
     tv.connect_map(move |_| update());
     schedule_fit_width(tv);
 }
