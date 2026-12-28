@@ -970,48 +970,44 @@ fn serialize_cell_buffer(buf: &TextBuffer) -> (TextAlign, Vec<Span>) {
     (out_align, spans)
 }
 
+/// Widest line of the cell in pixels, as GTK lays it out (size, bold, font and zoom).
+fn content_width(tv: &TextView) -> i32 {
+    let buf = tv.buffer();
+    let mut widest = 0;
+    for line in 0..buf.line_count() {
+        let Some(start) = buf.iter_at_line(line) else {
+            continue;
+        };
+        let mut end = start;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        let width = tv.iter_location(&end).x() - tv.iter_location(&start).x();
+        widest = widest.max(width.abs());
+    }
+    widest
+}
+
+/// Fits the cell width to its text. Waits for the second frame: tag signals fire
+/// before the tag is applied, and a zoom font change is only restyled on the next frame.
+fn schedule_fit_width(tv: &TextView) {
+    let frames = std::cell::Cell::new(0);
+    tv.add_tick_callback(move |tv, _| {
+        frames.set(frames.get() + 1);
+        if frames.get() < 2 {
+            return gtk4::glib::ControlFlow::Continue;
+        }
+        let padding = tv.left_margin() + tv.right_margin() + 4;
+        tv.set_width_request((content_width(tv) + padding).max(96));
+        gtk4::glib::ControlFlow::Break
+    });
+}
+
 fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
-    let update = {
-        let tv = tv.clone();
-        let buf = buf.clone();
-        move || {
-            let text = buf
-                .text(&buf.start_iter(), &buf.end_iter(), false)
-                .to_string();
-            let max_line = text.lines().max_by_key(|l| l.chars().count()).unwrap_or("");
-            let layout = tv.create_pango_layout(Some(max_line));
-            let mut max_pt = 12.0f64;
-            let mut has_bold = false;
-            let mut it = buf.start_iter();
-            let end = buf.end_iter();
-            while it < end {
-                for tag in it.tags() {
-                    if let Some(name) = tag.name() {
-                        if name == "bold" {
-                            has_bold = true;
-                        } else if let Some(sz) = name.strip_prefix("size:")
-                            && let Ok(v) = sz.parse::<f64>()
-                            && v > max_pt
-                        {
-                            max_pt = v;
-                        }
-                    }
-                }
-                if !it.forward_to_tag_toggle(None::<&gtk4::TextTag>) {
-                    break;
-                }
-            }
-            if let Some(mut font_desc) = layout.context().font_description() {
-                font_desc.set_size((max_pt * gtk4::pango::SCALE as f64) as i32);
-                if has_bold {
-                    font_desc.set_weight(gtk4::pango::Weight::Bold);
-                }
-                layout.set_font_description(Some(&font_desc));
-            }
-            let (text_w, _) = layout.pixel_size();
-            let desired = (text_w + 28).clamp(96, 480);
-            tv.set_width_request(desired);
-            tv.queue_resize();
+    let weak = tv.downgrade();
+    let update = move || {
+        if let Some(tv) = weak.upgrade() {
+            schedule_fit_width(&tv);
         }
     };
     let update_changed = update.clone();
@@ -1020,11 +1016,8 @@ fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
     buf.connect_apply_tag(move |_, _, _, _| update_tag_apply());
     let update_tag_remove = update.clone();
     buf.connect_remove_tag(move |_, _, _, _| update_tag_remove());
-    let update_map = update.clone();
-    tv.connect_map(move |_| update_map());
-    let update_idle = update.clone();
-    gtk4::glib::idle_add_local_once(update_idle);
-    update();
+    tv.connect_map(move |_| update());
+    schedule_fit_width(tv);
 }
 
 fn apply_table_alignment(wrapper: &GtkBox, grid: &Grid, align: TextAlign, inner_width: i32) {
@@ -1557,6 +1550,14 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
             } else if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
                 *live.inner_width.borrow_mut() = inner_width;
                 apply_table_alignment(&live.wrapper, &live.grid, *live.align.borrow(), inner_width);
+                // Zoom changes tag sizes without emitting any buffer signal.
+                let mut child = live.grid.first_child();
+                while let Some(widget) = child {
+                    child = widget.next_sibling();
+                    if let Ok(tv) = widget.downcast::<TextView>() {
+                        schedule_fit_width(&tv);
+                    }
+                }
             }
         }
         if !iter.forward_char() {
