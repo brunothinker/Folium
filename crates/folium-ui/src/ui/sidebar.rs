@@ -78,7 +78,7 @@ fn count_note_stats(note: &Note) -> (usize, usize) {
     (words, chars)
 }
 
-fn show_note_info_dialog(
+pub(crate) fn show_note_info_dialog(
     window: &adw::ApplicationWindow,
     note: &Note,
     folders: &[Folder],
@@ -381,7 +381,7 @@ pub fn start_inline_rename(
     });
 }
 
-fn make_ctx_item(label: &str, shortcut: &str, destructive: bool) -> gtk4::Button {
+fn make_ctx_item(label: &str, shortcut: &str) -> gtk4::Button {
     let row_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(32)
@@ -407,11 +407,7 @@ fn make_ctx_item(label: &str, shortcut: &str, destructive: bool) -> gtk4::Button
     row_box.append(&lbl);
     row_box.append(&sc);
 
-    let classes: &[&str] = if destructive {
-        &["flat", "destructive-action"]
-    } else {
-        &["flat"]
-    };
+    let classes: &[&str] = &["flat"];
 
     gtk4::Button::builder()
         .child(&row_box)
@@ -1222,8 +1218,8 @@ pub fn populate_tree_level(
                 st.config.shortcuts.delete.clone(),
             )
         };
-        let f_rename_btn = make_ctx_item(&f_lbl_rename, &f_sc_rename, false);
-        let f_delete_btn = make_ctx_item(&f_lbl_delete, &f_sc_delete, true);
+        let f_rename_btn = make_ctx_item(&f_lbl_rename, &f_sc_rename);
+        let f_delete_btn = make_ctx_item(&f_lbl_delete, &f_sc_delete);
         f_box.append(&f_rename_btn);
         f_box.append(
             &gtk4::Separator::builder()
@@ -1492,12 +1488,12 @@ pub fn populate_tree_level(
                 st.i18n.t("ctx.duplicate").to_string(),
             )
         };
-        let ctx_copy_btn = make_ctx_item(&lbl_copy, "Ctrl+C", false);
-        let ctx_paste_btn = make_ctx_item(&lbl_paste, "Ctrl+V", false);
-        let ctx_dup_btn = make_ctx_item(&lbl_dup, "Ctrl+D", false);
-        let ctx_rename_btn = make_ctx_item(&lbl_rename, &sc_rename, false);
-        let ctx_info_btn = make_ctx_item(&lbl_info, "", false);
-        let ctx_delete_btn = make_ctx_item(&lbl_delete, &sc_delete, true);
+        let ctx_copy_btn = make_ctx_item(&lbl_copy, "Ctrl+C");
+        let ctx_paste_btn = make_ctx_item(&lbl_paste, "Ctrl+V");
+        let ctx_dup_btn = make_ctx_item(&lbl_dup, "Ctrl+D");
+        let ctx_rename_btn = make_ctx_item(&lbl_rename, &sc_rename);
+        let ctx_info_btn = make_ctx_item(&lbl_info, "Alt+Enter");
+        let ctx_delete_btn = make_ctx_item(&lbl_delete, &sc_delete);
 
         {
             let st_cp = Rc::clone(state);

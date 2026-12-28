@@ -89,6 +89,7 @@ pub fn key_matches_shortcut(key: gdk::Key, mods: gdk::ModifierType, shortcut: &s
         "-" | "minus" => matches!(name_lower.as_str(), "minus" | "kp_subtract"),
         "0" => matches!(name_lower.as_str(), "0" | "kp_0"),
         "delete" | "del" => name_lower == "delete",
+        "backspace" | "bksp" => name_lower == "backspace",
         _ => name_lower == key_lower,
     }
 }
@@ -143,7 +144,38 @@ pub fn normalize_shortcut(shortcut: &str) -> String {
     out
 }
 
+/// Scope in which a keyboard shortcut is active and checked for conflicts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutScope {
+    Vault,
+    Editor,
+}
+
+/// Returns the action id of another shortcut already bound to `candidate`
+/// within the same `ShortcutScope`, if any.
+pub fn find_shortcut_conflict_in_scope<'a>(
+    entries: &[(&'a str, &str, ShortcutScope)],
+    current_action: &str,
+    current_scope: ShortcutScope,
+    candidate: &str,
+) -> Option<&'a str> {
+    let target = normalize_shortcut(candidate);
+    if target.is_empty() {
+        return None;
+    }
+
+    entries
+        .iter()
+        .find(|(action, expr, scope)| {
+            *scope == current_scope
+                && *action != current_action
+                && normalize_shortcut(expr) == target
+        })
+        .map(|(action, _, _)| *action)
+}
+
 /// Returns the action id of another shortcut already bound to `candidate`, if any.
+#[cfg(test)]
 pub fn find_shortcut_conflict<'a>(
     entries: &[(&'a str, &str)],
     current_action: &str,

@@ -110,6 +110,10 @@ fn default_shortcut_redo() -> String {
     "Ctrl+Y".to_string()
 }
 
+fn default_shortcut_editor_delete() -> String {
+    "Backspace".to_string()
+}
+
 /// Customizable keyboard shortcuts stored in `config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutsConfig {
@@ -157,6 +161,9 @@ pub struct ShortcutsConfig {
 
     #[serde(default = "default_shortcut_redo")]
     pub redo: String,
+
+    #[serde(default = "default_shortcut_editor_delete")]
+    pub editor_delete: String,
 }
 
 impl Default for ShortcutsConfig {
@@ -177,6 +184,7 @@ impl Default for ShortcutsConfig {
             strikethrough: default_shortcut_strikethrough(),
             undo: default_shortcut_undo(),
             redo: default_shortcut_redo(),
+            editor_delete: default_shortcut_editor_delete(),
         }
     }
 }

@@ -11,6 +11,20 @@ pub fn install_editor_css() {
         .folium-page-view, .folium-page-view text {
             background-color: transparent;
         }
+        popover.folium-menu > contents,
+        .folium-page-view popover.menu > contents {
+            min-width: 210px;
+            padding: 6px;
+            border-radius: 12px;
+        }
+        popover.folium-menu modelbutton,
+        .folium-page-view popover.menu modelbutton,
+        popover.folium-menu button.flat {
+            min-height: 32px;
+            padding: 0 10px;
+            border-radius: 6px;
+            font-weight: normal;
+        }
         .color-swatch {
             min-width: 24px;
             min-height: 24px;

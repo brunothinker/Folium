@@ -4,7 +4,6 @@ thread_local! {
     static TABLE_LANG: RefCell<String> = RefCell::new("en".to_string());
 }
 
-#[allow(dead_code)]
 pub fn set_language(lang: &str) {
     TABLE_LANG.with(|l| *l.borrow_mut() = lang.to_string());
 }
@@ -996,14 +995,6 @@ fn ensure_table_css() {
 .folium-table-menu:hover {
     opacity: 1.0;
 }
-popover.folium-table-menu-popover,
-popover.folium-table-menu-popover popover {
-    transition-duration: 0ms;
-    animation: none;
-}
-popover.folium-table-menu-popover popover > contents {
-    margin-left: 6px;
-}
 "#,
         );
         gtk4::style_context_add_provider_for_display(
@@ -1077,7 +1068,7 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 let cells_rc = Rc::new(RefCell::new(live_cells));
                 let iw_rc = Rc::new(RefCell::new(inner_width));
 
-                // Floating 3-dots menu button using native PopoverMenu with side-opening submenus
+                // Floating 3-dots menu button using native PopoverMenu with stacked submenus
                 let menu_model = gtk4::gio::Menu::new();
                 let add_sub = gtk4::gio::Menu::new();
                 add_sub.append(Some(&tr("table.row")), Some("tbl.add_row"));
@@ -1089,16 +1080,26 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 rem_sub.append(Some(&tr("table.col")), Some("tbl.rem_col"));
                 menu_model.append_submenu(Some(&tr("table.remove")), &rem_sub);
                 let clip_sec = gtk4::gio::Menu::new();
-                clip_sec.append(Some(&tr("table.copy")), Some("tbl.copy"));
-                clip_sec.append(Some(&tr("table.cut")), Some("tbl.cut"));
+                let copy_item = gtk4::gio::MenuItem::new(Some(&tr("table.copy")), Some("tbl.copy"));
+                copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
+                clip_sec.append_item(&copy_item);
+                let cut_item = gtk4::gio::MenuItem::new(Some(&tr("table.cut")), Some("tbl.cut"));
+                cut_item.set_attribute_value("accel", Some(&"<Control>x".to_variant()));
+                clip_sec.append_item(&cut_item);
                 menu_model.append_section(None, &clip_sec);
 
-                let menu_pop =
-                    gtk4::PopoverMenu::from_model_full(&menu_model, gtk4::PopoverMenuFlags::NESTED);
+                let del_sec = gtk4::gio::Menu::new();
+                let del_item =
+                    gtk4::gio::MenuItem::new(Some(&tr("table.delete")), Some("tbl.delete"));
+                del_item.set_attribute_value("accel", Some(&"BackSpace".to_variant()));
+                del_sec.append_item(&del_item);
+                menu_model.append_section(None, &del_sec);
+
+                let menu_pop = gtk4::PopoverMenu::from_model(Some(&menu_model));
                 menu_pop.set_autohide(true);
-                menu_pop.add_css_class("folium-table-menu-popover");
+                menu_pop.set_has_arrow(false);
+                menu_pop.add_css_class("folium-menu");
                 menu_pop.set_position(gtk4::PositionType::Bottom);
-                menu_pop.set_cascade_popdown(false);
 
                 let menu_btn = MenuButton::builder()
                     .icon_name("view-more-symbolic")
@@ -1250,6 +1251,8 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 let cut_act = gtk4::gio::SimpleAction::new("cut", None);
                 {
                     let l_clone = live.clone();
+                    let buf_c = buffer.clone();
+                    let anchor_c = anchor.clone();
                     cut_act.connect_activate(move |_, _| {
                         let (plain, block) = extract_selected_or_full(&l_clone);
                         crate::buffer_adapter::set_shared_rich_clipboard(
@@ -1259,15 +1262,17 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                         if let Some(display) = gtk4::gdk::Display::default() {
                             display.clipboard().set_text(&plain);
                         }
-                        let sel = l_clone.selected_cells.borrow();
-                        let rows_buf = l_clone.cells.borrow();
-                        if sel.is_empty() {
-                            for row in rows_buf.iter() {
-                                for cell_buf in row.iter() {
-                                    cell_buf.set_text("");
-                                }
-                            }
+                        let is_empty_sel = l_clone.selected_cells.borrow().is_empty();
+                        if is_empty_sel {
+                            ACTIVE_CELL_BUFFER.with(|b| *b.borrow_mut() = None);
+                            ACTIVE_CELL_VIEW.with(|v| *v.borrow_mut() = None);
+                            let mut start = buf_c.iter_at_child_anchor(&anchor_c);
+                            let mut end = start;
+                            end.forward_char();
+                            buf_c.delete(&mut start, &mut end);
                         } else {
+                            let sel = l_clone.selected_cells.borrow();
+                            let rows_buf = l_clone.cells.borrow();
                             for &(r, c) in sel.iter() {
                                 if let Some(cell_buf) = rows_buf.get(r).and_then(|row| row.get(c)) {
                                     cell_buf.set_text("");
@@ -1277,6 +1282,21 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     });
                 }
                 actions.add_action(&cut_act);
+
+                let del_act = gtk4::gio::SimpleAction::new("delete", None);
+                {
+                    let buf_c = buffer.clone();
+                    let anchor_c = anchor.clone();
+                    del_act.connect_activate(move |_, _| {
+                        ACTIVE_CELL_BUFFER.with(|b| *b.borrow_mut() = None);
+                        ACTIVE_CELL_VIEW.with(|v| *v.borrow_mut() = None);
+                        let mut start = buf_c.iter_at_child_anchor(&anchor_c);
+                        let mut end = start;
+                        end.forward_char();
+                        buf_c.delete(&mut start, &mut end);
+                    });
+                }
+                actions.add_action(&del_act);
 
                 outer.insert_action_group("tbl", Some(&actions));
 

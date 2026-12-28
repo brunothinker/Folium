@@ -72,7 +72,7 @@ Regras que precisam continuar valendo:
 <details>
 <summary><code>src/models/mod.rs</code>: índice dos modelos</summary>
  
-- Reexporta `Note`, `Folder`, `Block`, `Span` e `TextAlign`.
+- Reexporta `Note`, `Folder`, `Block`, `Span`, `TableCell` e `TextAlign`.
  
 </details>
  
@@ -93,7 +93,7 @@ Regras que precisam continuar valendo:
 <details>
 <summary><code>src/models/block.rs</code>: conteúdo formatado</summary>
  
-- `Block`: parágrafo, listas, citação, código, divisor, título e imagem.
+- `Block`: parágrafo, listas, citação, código, divisor, tabela (`Table` com `TableCell`), título e imagem.
 - `Span`: trecho de texto com um mesmo estilo.
 - `Heading` existe só para notas antigas. O editor o converte em texto em negrito.
 - `Image` é reservado: o editor ainda não o exibe nem o preserva.
@@ -153,7 +153,19 @@ Regras que precisam continuar valendo:
 - `load_blocks_into_buffer` e `save_buffer_to_blocks`.
 - Estilos são `TextTag`s com nomes como `bold`, `size:18`, `fg:#rrggbb` e `link:url`.
 - Listas são prefixos no texto (`• `, `1. `, `☐ `). Número só vira lista se seguir a sequência a partir de 1.
-- Alinhamento, links automáticos, divisor e copiar/colar formatado.
+- Alinhamento, links automáticos, divisor, tabela (`block:table`) e copiar/colar formatado.
+- Mantém `SHARED_RICH_CLIPBOARD` para copiar/colar blocos ricos (incluindo tabelas) entre células e editor.
+ 
+</details>
+ 
+<details>
+<summary><code>src/buffer_adapter/table.rs</code>: tabelas interativas</summary>
+ 
+- Grade GTK4 (`Grid`) embutida em `TextChildAnchor` com tag `block:table`.
+- `LIVE_TABLES` mantém o estado vivo das células indexado pela âncora — **não remover** a entrada em `cut`/`delete` de âncora, senão `Ctrl+Z` restaura a tabela vazia.
+- Seleção múltipla de células (clique com atraso de 250ms, `Ctrl`/clique, `Shift`+clique/setas), navegação por teclado e largura automática por célula.
+- Menu de 3 pontos (`PopoverMenu` em pilha com `.folium-menu`): adicionar/remover linha/coluna, copiar, recortar e excluir tabela.
+- `set_language` sincroniza as traduções do menu com o idioma configurado em `window.rs`.
  
 </details>
  
@@ -214,7 +226,7 @@ Regras que precisam continuar valendo:
 <summary><code>src/ui/settings_shortcuts.rs</code>: aba de atalhos</summary>
  
 - Captura um novo atalho, avisa sobre conflito e restaura os padrões.
-- Desfazer e refazer aparecem aqui, mas o editor usa teclas fixas.
+- **Regra geral**: todo atalho exibido em tooltips, menus ou capturado no app deve vir de `ShortcutsConfig` (`config.json`), nunca fixo no código ou nas traduções.
  
 </details>
  
@@ -245,7 +257,7 @@ Regras que precisam continuar valendo:
 <details>
 <summary><code>src/ui/editor/css.rs</code>: estilos visuais</summary>
  
-- `install_editor_css`: página, barra lateral (três densidades) e abas.
+- `install_editor_css`: página, barra lateral (três densidades), abas e menus padronizados (`.folium-menu` e `.folium-page-view popover.menu`, largura mínima `210px`, sem seta).
  
 </details>
  
@@ -263,6 +275,11 @@ Regras que precisam continuar valendo:
  
 </details>
  
+## Regras de atalhos e menus
+
+- **Fonte única da verdade**: todo atalho (incluindo `Desfazer` e `Refazer`) é definido em `ShortcutsConfig` (`config.json`) e sincronizado nos tooltips/labels via `sync_shortcut_tooltips` (em `editor/mod.rs`).
+- **Menus nativos**: popovers de contexto usam a classe global `.folium-menu` (estilo GNOME/Nautilus: submenus em pilha, largura mínima `210px`, borda `12px`, sem cor vermelha em ações reversíveis como *Mover para a lixeira*).
+
 ## Testes
  
 <details>

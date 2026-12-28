@@ -21,6 +21,7 @@
   "ctx.delete": "Delete",
   "settings.shortcut_rename": "Rename item",
   "settings.shortcut_delete": "Delete item",
+  "settings.shortcut_editor_delete": "Delete",
   "settings.shortcut_new_note": "New note",
   "settings.shortcut_new_folder": "New folder",
   "settings.shortcut_zoom_in": "Zoom in",
@@ -85,7 +86,7 @@
   "color.custom": "+ Custom",
   "settings.autosave_delay_title": "Delay after typing (seconds)",
   "settings.autosave_delay_subtitle": "Sets the pause before auto-saving. Default: 1.0 s.",
-  "ctx.info": "Info",
+  "ctx.info": "Properties",
   "sidebar.sort": "Sort notes",
   "sort.heading": "Sort by",
   "sort.updated_desc": "Recently modified",
@@ -194,5 +195,8 @@
   "table.row": "Row",
   "table.col": "Column",
   "table.copy": "Copy",
-  "table.cut": "Cut"
+  "table.cut": "Cut",
+  "table.delete": "Delete Table",
+  "ctx.cut": "Cut",
+  "ctx.select_all": "Select All"
 }

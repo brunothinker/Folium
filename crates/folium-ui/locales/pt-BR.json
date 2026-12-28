@@ -21,6 +21,7 @@
   "ctx.delete": "Excluir",
   "settings.shortcut_rename": "Renomear item",
   "settings.shortcut_delete": "Excluir item",
+  "settings.shortcut_editor_delete": "Apagar",
   "settings.shortcut_new_note": "Nova nota",
   "settings.shortcut_new_folder": "Nova pasta",
   "settings.shortcut_zoom_in": "Aumentar zoom",
@@ -85,7 +86,7 @@
   "color.custom": "+ Personalizada",
   "settings.autosave_delay_title": "Tempo de espera após digitar (segundos)",
   "settings.autosave_delay_subtitle": "Define a pausa antes de salvar automaticamente. Padrão: 1,0 s.",
-  "ctx.info": "Informações",
+  "ctx.info": "Propriedades",
   "sidebar.sort": "Ordenar notas",
   "sort.heading": "Ordenar por",
   "sort.updated_desc": "Modificadas recentemente",
@@ -93,7 +94,7 @@
   "sort.created_desc": "Criadas recentemente",
   "sort.name_asc": "Nome (A-Z)",
   "sort.name_desc": "Nome (Z-A)",
-  "info.title": "Informações da nota",
+  "info.title": "Propriedades",
   "info.name": "Nome",
   "info.location": "Localização",
   "info.vault_root": "Raiz do cofre",
@@ -194,5 +195,8 @@
   "table.row": "Linha",
   "table.col": "Coluna",
   "table.copy": "Copiar",
-  "table.cut": "Recortar"
+  "table.cut": "Recortar",
+  "table.delete": "Excluir tabela",
+  "ctx.cut": "Recortar",
+  "ctx.select_all": "Selecionar tudo"
 }

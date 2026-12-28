@@ -38,6 +38,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         ThemeMode::Dark => adw::ColorScheme::ForceDark,
     };
     adw::StyleManager::default().set_color_scheme(adw_scheme);
+    crate::buffer_adapter::table::set_language(&config.language);
     let i18n = Rc::new(I18n::load(&config.language));
     let initial_vault = AppConfig::default_vault_path().and_then(|p| {
         let _ = std::fs::create_dir_all(&p);
@@ -635,6 +636,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 if st.config.language != code {
                     let config_path = st.config_path.clone();
                     let _ = st.config.set_language(code, &config_path);
+                    crate::buffer_adapter::table::set_language(code);
                     true
                 } else {
                     false
@@ -1292,6 +1294,34 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 .unwrap_or(false);
             let has_hovered = state_k.borrow().hovered_item.is_some();
             let is_rename_key = key_matches_shortcut(key, mods, &shortcuts.rename);
+            let is_properties_key = mods.contains(gtk4::gdk::ModifierType::ALT_MASK)
+                && !mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+                && matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter);
+            if is_properties_key {
+                let target_note = {
+                    let st = state_k.borrow();
+                    let note_id = match st.hovered_item.as_ref() {
+                        Some((true, id)) => Some(id.clone()),
+                        _ => st
+                            .selected_items
+                            .iter()
+                            .find_map(|raw| raw.strip_prefix("note:").map(str::to_string))
+                            .or_else(|| st.active_note.as_ref().map(|n| n.id.clone())),
+                    };
+                    if let (Some(id), Some(vault)) = (note_id, st.vault.as_ref()) {
+                        let note = vault.load_note(&id).ok();
+                        let folders = vault.load_folders().unwrap_or_default();
+                        note.map(|n| (n, folders))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((note, folders)) = target_note {
+                    crate::ui::sidebar::show_note_info_dialog(&window_k, &note, &folders, &state_k);
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+
             if focused_is_entry && is_rename_key && has_hovered {
                 gtk4::prelude::GtkWindowExt::set_focus(&window_k, None::<&gtk4::Widget>);
             } else if focused_is_entry || (in_text_input && !has_hovered) {

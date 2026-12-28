@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::shortcuts::ShortcutScope;
 use folium_core::ShortcutsConfig;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -104,82 +105,104 @@ pub fn build_shortcuts_page(
     let sc_strike_val = Rc::new(RefCell::new(sc_init.strikethrough));
     let sc_undo_val = Rc::new(RefCell::new(sc_init.undo));
     let sc_redo_val = Rc::new(RefCell::new(sc_init.redo));
+    let sc_editor_delete_val = Rc::new(RefCell::new(sc_init.editor_delete));
 
-    let all_shortcuts: Vec<(&'static str, String, Rc<RefCell<String>>)> = vec![
+    let all_shortcuts: Vec<(&'static str, String, Rc<RefCell<String>>, ShortcutScope)> = vec![
         (
             "rename",
             i18n.t("settings.shortcut_rename").to_string(),
             Rc::clone(&sc_rename_val),
+            ShortcutScope::Vault,
         ),
         (
             "delete",
             i18n.t("settings.shortcut_delete").to_string(),
             Rc::clone(&sc_delete_val),
+            ShortcutScope::Vault,
         ),
         (
             "save_note",
             i18n.t("settings.shortcut_save").to_string(),
             Rc::clone(&sc_save_val),
+            ShortcutScope::Vault,
         ),
         (
             "new_note",
             i18n.t("settings.shortcut_new_note").to_string(),
             Rc::clone(&sc_new_note_val),
+            ShortcutScope::Vault,
         ),
         (
             "new_folder",
             i18n.t("settings.shortcut_new_folder").to_string(),
             Rc::clone(&sc_new_folder_val),
+            ShortcutScope::Vault,
+        ),
+        (
+            "editor_delete",
+            i18n.t("settings.shortcut_editor_delete").to_string(),
+            Rc::clone(&sc_editor_delete_val),
+            ShortcutScope::Editor,
         ),
         (
             "zoom_in",
             i18n.t("settings.shortcut_zoom_in").to_string(),
             Rc::clone(&sc_zoom_in_val),
+            ShortcutScope::Editor,
         ),
         (
             "zoom_out",
             i18n.t("settings.shortcut_zoom_out").to_string(),
             Rc::clone(&sc_zoom_out_val),
+            ShortcutScope::Editor,
         ),
         (
             "zoom_reset",
             i18n.t("settings.shortcut_zoom_reset").to_string(),
             Rc::clone(&sc_zoom_reset_val),
+            ShortcutScope::Editor,
         ),
         (
             "find_in_note",
             i18n.t("settings.shortcut_find_in_note").to_string(),
             Rc::clone(&sc_find_val),
+            ShortcutScope::Editor,
         ),
         (
             "bold",
             i18n.t("settings.shortcut_bold").to_string(),
             Rc::clone(&sc_bold_val),
+            ShortcutScope::Editor,
         ),
         (
             "italic",
             i18n.t("settings.shortcut_italic").to_string(),
             Rc::clone(&sc_italic_val),
+            ShortcutScope::Editor,
         ),
         (
             "underline",
             i18n.t("settings.shortcut_underline").to_string(),
             Rc::clone(&sc_underline_val),
+            ShortcutScope::Editor,
         ),
         (
             "strikethrough",
             i18n.t("settings.shortcut_strikethrough").to_string(),
             Rc::clone(&sc_strike_val),
+            ShortcutScope::Editor,
         ),
         (
             "undo",
             i18n.t("settings.shortcut_undo").to_string(),
             Rc::clone(&sc_undo_val),
+            ShortcutScope::Editor,
         ),
         (
             "redo",
             i18n.t("settings.shortcut_redo").to_string(),
             Rc::clone(&sc_redo_val),
+            ShortcutScope::Editor,
         ),
     ];
 
@@ -200,6 +223,7 @@ pub fn build_shortcuts_page(
         let v_strike = Rc::clone(&sc_strike_val);
         let v_undo = Rc::clone(&sc_undo_val);
         let v_redo = Rc::clone(&sc_redo_val);
+        let v_editor_delete = Rc::clone(&sc_editor_delete_val);
         move || {
             let mut st = state_sc.borrow_mut();
             let config_path = st.config_path.clone();
@@ -219,6 +243,7 @@ pub fn build_shortcuts_page(
                 strikethrough: v_strike.borrow().clone(),
                 undo: v_undo.borrow().clone(),
                 redo: v_redo.borrow().clone(),
+                editor_delete: v_editor_delete.borrow().clone(),
             };
             let _ = st.config.set_shortcuts(updated, &config_path);
         }
@@ -347,29 +372,30 @@ pub fn build_shortcuts_page(
                             return gtk4::glib::Propagation::Stop;
                         }
                         if let Some(formatted) = format_captured_shortcut(key, mods) {
-                            let entries_owned: Vec<(&str, String)> = all_shortcuts
+                            let entries_owned: Vec<(&str, String, ShortcutScope)> = all_shortcuts
                                 .iter()
-                                .map(|(id, _, rc)| (*id, rc.borrow().clone()))
+                                .map(|(id, _, rc, scope)| (*id, rc.borrow().clone(), *scope))
                                 .collect();
-                            let entries_ref: Vec<(&str, &str)> = entries_owned
+                            let entries_ref: Vec<(&str, &str, ShortcutScope)> = entries_owned
                                 .iter()
-                                .map(|(id, expr)| (*id, expr.as_str()))
+                                .map(|(id, expr, scope)| (*id, expr.as_str(), *scope))
                                 .collect();
-                            let current_id = all_shortcuts
+                            let (current_id, current_scope) = all_shortcuts
                                 .iter()
-                                .find(|(_, label, _)| label == &action_label)
-                                .map(|(id, _, _)| *id)
-                                .unwrap_or("");
-                            let conflict_name = crate::shortcuts::find_shortcut_conflict(
+                                .find(|(_, label, _, _)| label == &action_label)
+                                .map(|(id, _, _, scope)| (*id, *scope))
+                                .unwrap_or(("", ShortcutScope::Editor));
+                            let conflict_name = crate::shortcuts::find_shortcut_conflict_in_scope(
                                 &entries_ref,
                                 current_id,
+                                current_scope,
                                 &formatted,
                             )
                             .and_then(|cid| {
                                 all_shortcuts
                                     .iter()
-                                    .find(|(id, _, _)| *id == cid)
-                                    .map(|(_, label, _)| label.clone())
+                                    .find(|(id, _, _, _)| *id == cid)
+                                    .map(|(_, label, _, _)| label.clone())
                             });
                             lbl.set_label(&formatted);
                             if let Some(other_fn) = conflict_name {
