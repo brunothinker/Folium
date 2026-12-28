@@ -246,3 +246,50 @@ fn trash_batch_can_be_undone_and_redone() {
     assert!(f.vault.load_folders().unwrap().is_empty());
     assert!(f.vault.list_notes().unwrap().is_empty());
 }
+
+#[test]
+fn inline_rename_and_tabs_sync_invariants() {
+    let sidebar_src = include_str!("../sidebar.rs");
+    let window_src = include_str!("../../window.rs");
+
+    // Inline rename must re-check has_focus() on idle before cancelling on focus-leave
+    assert!(
+        sidebar_src.contains("if entry_idle.has_focus() || *committed_idle.borrow()"),
+        "sidebar.rs must re-check entry focus on idle before cancelling inline rename"
+    );
+    assert!(
+        sidebar_src.contains("entry.grab_focus();"),
+        "sidebar.rs must grab focus immediately when switching rename stack to edit"
+    );
+
+    // Context-menu rename must sync open_notes and invoke tabs_cb
+    assert!(
+        sidebar_src.contains("st.open_notes.iter_mut().find(|(id, _)| id == &u.id)"),
+        "sidebar.rs rename must update open_notes"
+    );
+    assert!(
+        sidebar_src.contains("let tabs_cb = st.tabs_cb.borrow().clone();"),
+        "sidebar.rs rename must invoke tabs_cb"
+    );
+
+    // window.rs F2 rename must run on idle and never clear window focus prematurely
+    assert!(
+        window_src.contains(
+            "if is_rename_key {
+                    return gtk4::glib::Propagation::Stop;
+                }"
+        ),
+        "window.rs must ignore duplicate rename shortcut while inline rename is focused"
+    );
+    assert!(
+        window_src.contains(
+            "gtk4::glib::idle_add_local_once(move || {
+                            start_inline_rename("
+        ),
+        "window.rs F2 rename must defer start_inline_rename via idle_add_local_once"
+    );
+    assert!(
+        window_src.contains("editor_title_entry.connect_activate"),
+        "window.rs must wire Enter commit on editor_title_entry"
+    );
+}

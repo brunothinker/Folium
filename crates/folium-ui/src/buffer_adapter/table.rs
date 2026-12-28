@@ -1538,7 +1538,10 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 align_sub.append(Some(&tr("toolbar.align_left")), Some("tbl.align_left"));
                 align_sub.append(Some(&tr("toolbar.align_center")), Some("tbl.align_center"));
                 align_sub.append(Some(&tr("toolbar.align_right")), Some("tbl.align_right"));
-                align_sub.append(Some(&tr("toolbar.align_justify")), Some("tbl.align_justify"));
+                align_sub.append(
+                    Some(&tr("toolbar.align_justify")),
+                    Some("tbl.align_justify"),
+                );
                 menu_model.append_submenu(Some(&tr("toolbar.align")), &align_sub);
                 let clip_sec = gtk4::gio::Menu::new();
                 let copy_item = gtk4::gio::MenuItem::new(Some(&tr("table.copy")), Some("tbl.copy"));
@@ -2044,7 +2047,12 @@ mod tests {
         }
 
         // Actions must be registered and wired
-        for act in ["tbl.align_left", "tbl.align_center", "tbl.align_right", "tbl.align_justify"] {
+        for act in [
+            "tbl.align_left",
+            "tbl.align_center",
+            "tbl.align_right",
+            "tbl.align_justify",
+        ] {
             assert!(
                 table_src.contains(act),
                 "table.rs menu model must reference action {act}"
@@ -2070,7 +2078,9 @@ mod tests {
             "table.rs must expose apply_alignment_to_tables_in_selection"
         );
         assert!(
-            editor_src.contains("buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);"),
+            editor_src.contains(
+                "buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);"
+            ),
             "editor/mod.rs must call apply_alignment_to_tables_in_selection when aligning main buffer"
         );
         assert!(

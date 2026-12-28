@@ -172,6 +172,8 @@ Rules that must keep holding:
 
 - Builds views, open-note tabs (falling back to `welcome` when closing or deleting the last tab), search, and sorting.
 - Defines `save_active`, note/folder creation, and global shortcuts.
+- Wires `editor.title_entry` for inline rename parity (`Enter` commits, updates `open_notes`, calls `tabs_cb`, and returns focus to the editor `TextView`; `Esc` and focus-leave revert).
+- Defers `F2` inline rename via `idle_add_local_once` (matching context-menu rename timing) and ignores duplicate `F2` presses while `.folium-inline-rename` is focused.
 - Always opens the default vault; `vault_path` in config is currently unused.
 - The welcome screen exists, though its buttons are not wired yet.
 
@@ -249,7 +251,7 @@ Rules that must keep holding:
 
 - `populate_tree_level`: renders the tree, context menus, and drag-and-drop.
 - Copy, paste, duplicate, undo, and redo.
-- Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed) and note info dialog.
+- Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed; re-checks `has_focus()` on idle before cancelling on focus-leave and syncs `open_notes` + `tabs_cb` on commit) and note info dialog.
 
 </details>
 
@@ -378,7 +380,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/ui/sidebar/tests.rs</code>: sidebar</summary>
 
-- Move, paste, duplicate, undo, and helpers.
+- Move, paste, duplicate, undo, inline rename focus/tabs sync invariants, and helpers.
 
 </details>
 

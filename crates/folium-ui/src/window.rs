@@ -1087,6 +1087,119 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
             *rebuild_tabs.borrow_mut() = Some(f);
         }
 
+        // Inline rename parity for editor.title_entry:
+        // Enter commits and returns focus to the editor; Esc and focus-leave cancel.
+        {
+            let title_committed = Rc::new(RefCell::new(false));
+            let title_entered = Rc::new(RefCell::new(false));
+            let focus_editor_view = {
+                let toolbar = editor.toolbar.clone();
+                move || {
+                    fn find_text_view(w: &gtk4::Widget) -> Option<gtk4::TextView> {
+                        if let Ok(tv) = w.clone().downcast::<gtk4::TextView>() {
+                            return Some(tv);
+                        }
+                        let mut child = w.first_child();
+                        while let Some(c) = child {
+                            if let Some(found) = find_text_view(&c) {
+                                return Some(found);
+                            }
+                            child = c.next_sibling();
+                        }
+                        None
+                    }
+                    if let Some(tv) = find_text_view(toolbar.upcast_ref::<gtk4::Widget>()) {
+                        tv.grab_focus();
+                    }
+                }
+            };
+
+            {
+                let state_a = Rc::clone(&state);
+                let refresh_a = Rc::clone(&refresh);
+                let focus_a = focus_editor_view.clone();
+                let committed_a = Rc::clone(&title_committed);
+                editor_title_entry.connect_activate(move |entry| {
+                    *committed_a.borrow_mut() = true;
+                    let new_title = entry.text().trim().to_string();
+                    let mut st = state_a.borrow_mut();
+                    if let Some(mut note) = st.active_note.clone() {
+                        if !new_title.is_empty() {
+                            note.title = new_title.clone();
+                            note.updated_at = now_unix();
+                            if let Some(ref vault) = st.vault {
+                                let _ = vault.save_note(&note);
+                            }
+                            if let Some(slot) =
+                                st.open_notes.iter_mut().find(|(id, _)| id == &note.id)
+                            {
+                                slot.1 = new_title.clone();
+                            }
+                            st.active_note = Some(note);
+                            entry.set_text(&new_title);
+                        } else {
+                            entry.set_text(&note.title);
+                        }
+                    }
+                    let tabs_cb = st.tabs_cb.borrow().clone();
+                    drop(st);
+                    if let Some(cb) = tabs_cb {
+                        cb();
+                    }
+                    refresh_a();
+                    focus_a();
+                });
+            }
+
+            {
+                let key_ctrl = gtk4::EventControllerKey::new();
+                let state_esc = Rc::clone(&state);
+                let focus_esc = focus_editor_view.clone();
+                let entry_esc = editor_title_entry.clone();
+                let committed_esc = Rc::clone(&title_committed);
+                key_ctrl.connect_key_pressed(move |_, key, _, _| {
+                    if key == gtk4::gdk::Key::Escape {
+                        *committed_esc.borrow_mut() = true;
+                        if let Some(note) = state_esc.borrow().active_note.as_ref() {
+                            entry_esc.set_text(&note.title);
+                        }
+                        focus_esc();
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    gtk4::glib::Propagation::Proceed
+                });
+                editor_title_entry.add_controller(key_ctrl);
+            }
+
+            {
+                let focus_ctrl = gtk4::EventControllerFocus::new();
+                {
+                    let entered = Rc::clone(&title_entered);
+                    let committed = Rc::clone(&title_committed);
+                    focus_ctrl.connect_enter(move |_| {
+                        *entered.borrow_mut() = true;
+                        *committed.borrow_mut() = false;
+                    });
+                }
+                {
+                    let entered = Rc::clone(&title_entered);
+                    let committed = Rc::clone(&title_committed);
+                    let state_l = Rc::clone(&state);
+                    let entry_l = editor_title_entry.clone();
+                    focus_ctrl.connect_leave(move |_| {
+                        if *entered.borrow()
+                            && !*committed.borrow()
+                            && let Some(note) = state_l.borrow().active_note.as_ref()
+                        {
+                            entry_l.set_text(&note.title);
+                        }
+                        *entered.borrow_mut() = false;
+                    });
+                }
+                editor_title_entry.add_controller(focus_ctrl);
+            }
+        }
+
         // Writes the open note only when it differs from the copy on disk.
         let save_active: Rc<dyn Fn()> = {
             let state = Rc::clone(&state);
@@ -1323,8 +1436,18 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 }
             }
 
+            let focused_is_inline_rename = focused_widget
+                .as_ref()
+                .map(|w| w.has_css_class("folium-inline-rename"))
+                .unwrap_or(false);
+            if focused_is_inline_rename {
+                if is_rename_key {
+                    return gtk4::glib::Propagation::Stop;
+                }
+                return gtk4::glib::Propagation::Proceed;
+            }
             if focused_is_entry && is_rename_key && has_hovered {
-                gtk4::prelude::GtkWindowExt::set_focus(&window_k, None::<&gtk4::Widget>);
+                // Do not clear window focus here; start_inline_rename will grab focus on idle.
             } else if focused_is_entry || (in_text_input && !has_hovered) {
                 return gtk4::glib::Propagation::Proceed;
             }
@@ -1460,39 +1583,52 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     if let Some((nid, current_title, row_n)) = note_target {
                         let state_r = Rc::clone(&state_k);
                         let refresh_r = Rc::clone(&refresh_k);
+                        let refresh_c = Rc::clone(&refresh_k);
                         let te_r = title_entry_k.clone();
-                        start_inline_rename(
-                            &row_n,
-                            &current_title,
-                            "text-x-generic-symbolic",
-                            move |new_title| {
-                                let mut st = state_r.borrow_mut();
-                                let mut updated = None;
-                                if let Some(ref vault) = st.vault
-                                    && let Ok(mut n) = vault.load_note(&nid)
+                        gtk4::glib::idle_add_local_once(move || {
+                            start_inline_rename(
+                                &row_n,
+                                &current_title,
+                                "text-x-generic-symbolic",
+                                move |new_title| {
+                                    let mut st = state_r.borrow_mut();
+                                    let mut updated = None;
+                                    if let Some(ref vault) = st.vault
+                                        && let Ok(mut n) = vault.load_note(&nid)
+                                    {
+                                        n.title = new_title.clone();
+                                        n.updated_at = now_unix();
+                                        let _ = vault.save_note(&n);
+                                        updated = Some(n);
+                                    }
+                                    let tabs_cb = st.tabs_cb.borrow().clone();
+                                    if let Some(ref u) = updated {
+                                        if let Some(slot) =
+                                            st.open_notes.iter_mut().find(|(id, _)| id == &u.id)
+                                        {
+                                            slot.1 = u.title.clone();
+                                        }
+                                        if st.active_note.as_ref().map(|a| a.id.as_str())
+                                            == Some(u.id.as_str())
+                                        {
+                                            st.active_note = Some(u.clone());
+                                            te_r.set_text(&u.title);
+                                        }
+                                    }
+                                    drop(st);
+                                    if let Some(cb) = tabs_cb {
+                                        cb();
+                                    }
+                                    refresh_r();
+                                },
                                 {
-                                    n.title = new_title.clone();
-                                    n.updated_at = now_unix();
-                                    let _ = vault.save_note(&n);
-                                    updated = Some(n);
-                                }
-                                if let Some(ref u) = updated
-                                    && st.active_note.as_ref().map(|a| a.id.as_str())
-                                        == Some(u.id.as_str())
-                                {
-                                    st.active_note = Some(u.clone());
-                                    te_r.set_text(&u.title);
-                                }
-                                drop(st);
-                                refresh_r();
-                            },
-                            {
-                                let refresh_cancel = Rc::clone(&refresh_k);
-                                move || {
-                                    refresh_cancel();
-                                }
-                            },
-                        );
+                                    let refresh_cancel = Rc::clone(&refresh_c);
+                                    move || {
+                                        refresh_cancel();
+                                    }
+                                },
+                            );
+                        });
                         return gtk4::glib::Propagation::Stop;
                     }
                 }

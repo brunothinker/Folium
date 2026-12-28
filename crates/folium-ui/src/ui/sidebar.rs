@@ -356,13 +356,19 @@ pub fn start_inline_rename(
         let committed_c = Rc::clone(&committed);
         let on_cancel_c = Rc::clone(&on_cancel);
         let entered_l = Rc::clone(&has_entered);
+        let entry_l = entry.clone();
         let finish_c = finish_view;
         focus_ctrl.connect_leave(move |_| {
             if *entered_l.borrow() && !*committed_c.borrow() {
-                *committed_c.borrow_mut() = true;
+                let committed_idle = Rc::clone(&committed_c);
                 let cancel = Rc::clone(&on_cancel_c);
+                let entry_idle = entry_l.clone();
                 let finish_idle = finish_c.clone();
                 gtk4::glib::idle_add_local_once(move || {
+                    if entry_idle.has_focus() || *committed_idle.borrow() {
+                        return;
+                    }
+                    *committed_idle.borrow_mut() = true;
                     finish_idle();
                     cancel();
                 });
@@ -373,10 +379,13 @@ pub fn start_inline_rename(
 
     edit_slot.append(&entry);
     stack.set_visible_child_name("edit");
+    entry.grab_focus();
 
     let entry_focus = entry.clone();
     gtk4::glib::idle_add_local_once(move || {
-        entry_focus.grab_focus();
+        if !entry_focus.has_focus() {
+            entry_focus.grab_focus();
+        }
         entry_focus.select_region(0, -1);
     });
 }
@@ -1605,13 +1614,20 @@ pub fn populate_tree_level(
                         let _ = vault.save_note(&n);
                         updated = Some(n);
                     }
-                    if let Some(ref u) = updated
-                        && st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str())
-                    {
-                        st.active_note = Some(u.clone());
-                        te_c.set_text(&u.title);
+                    let tabs_cb = st.tabs_cb.borrow().clone();
+                    if let Some(ref u) = updated {
+                        if let Some(slot) = st.open_notes.iter_mut().find(|(id, _)| id == &u.id) {
+                            slot.1 = u.title.clone();
+                        }
+                        if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str()) {
+                            st.active_note = Some(u.clone());
+                            te_c.set_text(&u.title);
+                        }
                     }
                     drop(st);
+                    if let Some(cb) = tabs_cb {
+                        cb();
+                    }
                     if let Some(ref f) = *refresh_c.borrow() {
                         f();
                     }
