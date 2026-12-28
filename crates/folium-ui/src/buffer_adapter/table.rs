@@ -1683,4 +1683,90 @@ mod tests {
             "color.rs must route both apply and clear color actions through active_buffer_or (found {calls})"
         );
     }
+
+    #[test]
+    fn delete_vs_backspace_and_cut_undo_invariants() {
+        let table_src = include_str!("table.rs");
+        let editor_src = include_str!("../ui/editor/mod.rs");
+        let ba_src = include_str!("../buffer_adapter.rs");
+
+        // buffer_adapter must distinguish tables from dividers
+        assert!(
+            ba_src.contains("pub fn is_table_line("),
+            "buffer_adapter.rs must expose is_table_line"
+        );
+
+        // copy_selected_cells(true) must reuse delete_selected_cells()
+        assert!(
+            table_src.contains(
+                "if cut {
+        delete_selected_cells();
+    }"
+            ),
+            "copy_selected_cells(true) must delegate structural deletion to delete_selected_cells()"
+        );
+
+        // delete_selected_cells must notify undo on both idle (full table) and sync paths
+        assert!(
+            table_src.contains(
+                "delete_divider_line(&buf, line);
+                                notify_table_changed();"
+            ),
+            "full-table idle deletion must call notify_table_changed() after delete_divider_line"
+        );
+        assert!(
+            table_src.contains(
+                "rebuild_grid(&live);
+    }
+    notify_table_changed();
+    true"
+            ),
+            "sync delete_selected_cells paths must call notify_table_changed() before returning"
+        );
+
+        // Context menu delete accelerator must show Delete (not BackSpace)
+        assert!(
+            table_src.contains(
+                r#"del_item.set_attribute_value("accel", Some(&"Delete".to_variant()));"#
+            ),
+            "table.delete menu item accelerator must be Delete"
+        );
+
+        // editor/mod.rs must intercept table Delete/BackSpace before is_focus() and avoid sync rec_clip on Ctrl+X / Delete
+        let del_pos = editor_src
+            .find("buffer_adapter::table::delete_selected_cells()")
+            .expect("editor/mod.rs must call delete_selected_cells()");
+        let focus_pos = editor_src
+            .find("if !tv_clip.is_focus()")
+            .expect("editor/mod.rs must check !tv_clip.is_focus()");
+        assert!(
+            del_pos < focus_pos,
+            "Delete/BackSpace table interception must run before !tv_clip.is_focus()"
+        );
+        assert!(
+            editor_src.contains("!buffer_adapter::is_table_line(&buf_clip, cur_line)"),
+            "BackSpace on a table line must be guarded by !is_table_line"
+        );
+        assert!(
+            editor_src.contains("!buffer_adapter::is_table_line(&buf_clip, cur_line - 1)"),
+            "BackSpace after a table line must be guarded by !is_table_line"
+        );
+    }
+
+    #[test]
+    fn cell_edits_schedule_undo_snapshot() {
+        let table_src = include_str!("table.rs");
+        assert!(
+            table_src.contains("notify_changed();"),
+            "bind_auto_width must schedule notify_table_changed on connect_changed"
+        );
+        assert!(
+            table_src.contains("notify_tag_apply();"),
+            "bind_auto_width must schedule notify_table_changed on connect_apply_tag"
+        );
+        assert!(
+            table_src.contains("notify_tag_remove();"),
+            "bind_auto_width must schedule notify_table_changed on connect_remove_tag"
+        );
+    }
 }

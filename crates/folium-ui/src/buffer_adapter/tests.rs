@@ -251,3 +251,27 @@ fn a_sentence_ending_in_a_word_is_not_a_list() {
     buf.place_cursor(&buf.end_iter());
     assert!(!handle_list_enter(&buf));
 }
+
+#[gtk4::test]
+fn is_table_line_distinguishes_table_from_divider_and_text() {
+    let buf = buffer("plain\ndiv\ntbl\n");
+    let tag_table = buf.tag_table();
+    let tbl_tag = tag_table.lookup("block:table").expect("block:table tag");
+    let div_tag = tag_table
+        .lookup("block:divider")
+        .expect("block:divider tag");
+
+    let s1 = buf.iter_at_line(1).unwrap();
+    let e1 = buf.iter_at_line(2).unwrap();
+    buf.apply_tag(&div_tag, &s1, &e1);
+
+    let s2 = buf.iter_at_line(2).unwrap();
+    let e2 = buf.iter_at_line(3).unwrap();
+    buf.apply_tag(&tbl_tag, &s2, &e2);
+
+    assert!(!super::is_table_line(&buf, 0));
+    assert!(!super::is_table_line(&buf, 1));
+    assert!(super::is_divider_line(&buf, 1));
+    assert!(super::is_table_line(&buf, 2));
+    assert!(super::is_divider_line(&buf, 2));
+}
