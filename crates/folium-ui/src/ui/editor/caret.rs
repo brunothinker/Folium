@@ -231,8 +231,8 @@ pub fn install_custom_caret(
             let extend = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
             let mut iter = buf.iter_at_offset(buf.cursor_position());
             let moved = match key {
-                gtk4::gdk::Key::Left => iter.backward_cursor_position(),
-                gtk4::gdk::Key::Right => iter.forward_cursor_position(),
+                gtk4::gdk::Key::Left => iter.backward_char(),
+                gtk4::gdk::Key::Right => iter.forward_char(),
                 gtk4::gdk::Key::Up => {
                     let cur_x = tv.iter_location(&iter).x();
                     let line = iter.line();
