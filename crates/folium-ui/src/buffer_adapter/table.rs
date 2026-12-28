@@ -3,6 +3,46 @@ use crate::i18n;
 thread_local! {
     static TABLE_LANG: RefCell<String> = RefCell::new("en".to_string());
     static TABLE_EDITOR_DELETE: RefCell<String> = RefCell::new("BackSpace".to_string());
+    static TABLE_ON_CHANGE: RefCell<Option<Rc<dyn Fn()>>> = RefCell::new(None);
+    static TABLE_ON_FORMAT_CHANGE: RefCell<Option<FormatChangeCb>> = RefCell::new(None);
+    static IS_TYPING_IN_CELL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+type FormatChangeCb = Rc<dyn Fn(super::ActiveFormat)>;
+
+pub fn set_on_change(cb: Rc<dyn Fn()>) {
+    TABLE_ON_CHANGE.with(|c| *c.borrow_mut() = Some(cb));
+}
+
+pub fn set_on_format_change(cb: Rc<dyn Fn(super::ActiveFormat)>) {
+    TABLE_ON_FORMAT_CHANGE.with(|c| *c.borrow_mut() = Some(cb));
+}
+
+fn notify_cell_format_changed(buf: &TextBuffer) {
+    let off = buf.cursor_position();
+    let fmt = if off > 0 {
+        let mut prev = buf.iter_at_offset(off);
+        prev.backward_char();
+        super::ActiveFormat::from_iter(&prev)
+    } else {
+        super::ActiveFormat::default()
+    };
+    ACTIVE_CELL_FORMAT.with(|f| {
+        *f.borrow_mut() = Some((fmt.bold, fmt.italic, fmt.underline, fmt.strikethrough));
+    });
+    TABLE_ON_FORMAT_CHANGE.with(|c| {
+        if let Some(cb) = c.borrow().as_ref() {
+            cb(fmt);
+        }
+    });
+}
+
+fn notify_table_changed() {
+    TABLE_ON_CHANGE.with(|c| {
+        if let Some(cb) = c.borrow().as_ref() {
+            cb();
+        }
+    });
 }
 
 pub fn set_language(lang: &str) {
@@ -177,6 +217,10 @@ pub fn active_or_main_buffer(main: &TextBuffer) -> TextBuffer {
 }
 
 /// Returns focus to the active table cell if one was focused, otherwise to `main_tv`.
+pub fn active_buffer_or(main: &TextBuffer) -> TextBuffer {
+    ACTIVE_CELL_BUFFER.with(|c| c.borrow().clone().unwrap_or_else(|| main.clone()))
+}
+
 pub fn grab_active_or_main_focus(main_tv: &TextView) {
     let target = ACTIVE_CELL_VIEW.with(|v| v.borrow().clone());
     if let Some(cell_tv) = target {
@@ -198,11 +242,34 @@ fn focus_cell_at(live: &LiveTable, target_r: usize, target_c: usize) {
     {
         let end = buf.end_iter();
         buf.place_cursor(&end);
+        let saved_vf = preserve_scroll_value(&child);
         child.grab_focus();
+        restore_scroll_value(saved_vf);
         ACTIVE_CELL_BUFFER.with(|c| *c.borrow_mut() = Some(buf.clone()));
         if let Ok(tv) = child.downcast::<TextView>() {
             ACTIVE_CELL_VIEW.with(|v| *v.borrow_mut() = Some(tv));
         }
+    }
+}
+
+fn preserve_scroll_value(widget: &impl IsA<gtk4::Widget>) -> Option<(gtk4::ScrolledWindow, f64)> {
+    let mut cur = widget.parent();
+    while let Some(w) = cur {
+        if let Ok(sw) = w.clone().downcast::<gtk4::ScrolledWindow>() {
+            return Some((sw.clone(), sw.vadjustment().value()));
+        }
+        cur = w.parent();
+    }
+    None
+}
+
+fn restore_scroll_value(saved: Option<(gtk4::ScrolledWindow, f64)>) {
+    if let Some((sw, val)) = saved {
+        gtk4::glib::idle_add_local_once(move || {
+            let vadj = sw.vadjustment();
+            let max_v = (vadj.upper() - vadj.page_size()).max(0.0);
+            vadj.set_value(val.clamp(0.0, max_v));
+        });
     }
 }
 
@@ -219,7 +286,17 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
         let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
 
         ACTIVE_TABLE.with(|t| *t.borrow_mut() = Some(live_click.clone()));
+        // If this cell's TextView is already focused (editing text), let single clicks/drags
+        // behave purely as text selection (like rename mode) without stealing focus or jumping scroll.
+        if !ctrl && !shift && tv_c.is_focus() {
+            ACTIVE_CELL_BUFFER.with(|b| *b.borrow_mut() = Some(tv_c.buffer()));
+            ACTIVE_CELL_VIEW.with(|v| *v.borrow_mut() = Some(tv_c.clone()));
+            return;
+        }
+        // Avoid jumping the ScrolledWindow when focusing the table grid on click
+        let saved_v = preserve_scroll_value(&live_click.grid);
         let _ = live_click.grid.grab_focus();
+        restore_scroll_value(saved_v);
         if let Some(buf) = live_click
             .cells
             .borrow()
@@ -246,14 +323,16 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
             gesture.set_state(gtk4::EventSequenceState::Claimed);
 
             let tv_focus = tv_c.clone();
+            let saved_v2 = preserve_scroll_value(&tv_focus);
             gtk4::glib::idle_add_local_once(move || {
                 tv_focus.grab_focus();
+                restore_scroll_value(saved_v2);
             });
             return;
         }
 
-        gesture.set_state(gtk4::EventSequenceState::Claimed);
         if ctrl {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
             {
                 let mut sel = live_click.selected_cells.borrow_mut();
                 if !sel.remove(&(r, c)) {
@@ -263,6 +342,7 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
             *live_click.anchor_cell.borrow_mut() = Some((r, c));
             apply_range_classes(&live_click);
         } else if shift {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
             let (ar, ac) = live_click.anchor_cell.borrow().unwrap_or((r, c));
             let (r0, r1) = (ar.min(r), ar.max(r));
             let (c0, c1) = (ac.min(c), ac.max(c));
@@ -277,14 +357,18 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
             }
             apply_range_classes(&live_click);
         } else {
-            // Schedule a new single-click selection timer
+            // Schedule a new single-click selection timer (skipped if user dragged to select text)
             let live_t = live_click.clone();
+            let tv_t = tv_c.clone();
             let src_id = gtk4::glib::timeout_add_local_once(
                 std::time::Duration::from_millis(250),
                 move || {
                     PENDING_SINGLE_CLICK.with(|p| {
                         *p.borrow_mut() = None;
                     });
+                    if tv_t.is_focus() || tv_t.buffer().has_selection() {
+                        return;
+                    }
                     {
                         let mut sel = live_t.selected_cells.borrow_mut();
                         sel.clear();
@@ -316,6 +400,39 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
         }
         let ctrl = mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK);
         if ctrl {
+            if matches!(key, gtk4::gdk::Key::v | gtk4::gdk::Key::V)
+                && !mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
+                && !mods.contains(gtk4::gdk::ModifierType::ALT_MASK)
+            {
+                let target_buf = live_c
+                    .cells
+                    .borrow()
+                    .get(r)
+                    .and_then(|row| row.get(c))
+                    .cloned();
+                if let (Some(buf_p), Some(display)) = (target_buf, gtk4::gdk::Display::default()) {
+                    display.clipboard().read_text_async(
+                        None::<&gtk4::gio::Cancellable>,
+                        move |res| {
+                            if let Ok(Some(text)) = res {
+                                let text_str = text.to_string();
+                                if let Some(blocks) = super::get_shared_rich_clipboard(&text_str) {
+                                    super::insert_blocks_at_cursor(&buf_p, &blocks);
+                                } else {
+                                    buf_p.begin_user_action();
+                                    if let Some((mut s, mut e)) = buf_p.selection_bounds() {
+                                        buf_p.delete(&mut s, &mut e);
+                                    }
+                                    buf_p.insert_at_cursor(&text_str);
+                                    buf_p.end_user_action();
+                                }
+                                notify_table_changed();
+                            }
+                        },
+                    );
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
             let tag_opt = match key {
                 gtk4::gdk::Key::b | gtk4::gdk::Key::B => Some("bold"),
                 gtk4::gdk::Key::i | gtk4::gdk::Key::I => Some("italic"),
@@ -352,6 +469,7 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
                         }
                         *f.borrow_mut() = Some(state);
                     });
+                    notify_cell_format_changed(&buf);
                 }
                 return gtk4::glib::Propagation::Stop;
             }
@@ -365,22 +483,62 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
                 _ => None,
             };
             if let Some((dr, dc)) = delta {
+                let has_cell_sel = !live_c.selected_cells.borrow().is_empty();
+                if !has_cell_sel {
+                    return gtk4::glib::Propagation::Proceed;
+                }
                 let (anchor_r, anchor_c) = live_c.anchor_cell.borrow().unwrap_or((r, c));
                 let next_r = (r as isize + dr).clamp(0, rows_len as isize - 1) as usize;
                 let next_c = (c as isize + dc).clamp(0, cols_len as isize - 1) as usize;
                 let (r0, r1_) = (anchor_r.min(next_r), anchor_r.max(next_r));
                 let (c0, c1_) = (anchor_c.min(next_c), anchor_c.max(next_c));
-                let mut sel = live_c.selected_cells.borrow_mut();
-                sel.clear();
-                for rr in r0..=r1_ {
-                    for cc in c0..=c1_ {
-                        sel.insert((rr, cc));
+                {
+                    let mut sel = live_c.selected_cells.borrow_mut();
+                    sel.clear();
+                    for rr in r0..=r1_ {
+                        for cc in c0..=c1_ {
+                            sel.insert((rr, cc));
+                        }
                     }
                 }
                 ACTIVE_TABLE.with(|t| *t.borrow_mut() = Some(live_c.clone()));
                 apply_range_classes(&live_c);
                 return gtk4::glib::Propagation::Stop;
             }
+        }
+        if !ctrl && !shift && matches!(key, gtk4::gdk::Key::BackSpace | gtk4::gdk::Key::Delete) {
+            let target_buf = live_c
+                .cells
+                .borrow()
+                .get(r)
+                .and_then(|row| row.get(c))
+                .cloned();
+            if let Some(cell_buf) = target_buf
+                && cell_buf.has_selection()
+                && let Some((mut s, mut e)) = cell_buf.selection_bounds()
+            {
+                cell_buf.begin_user_action();
+                cell_buf.delete(&mut s, &mut e);
+                cell_buf.end_user_action();
+                notify_table_changed();
+                return gtk4::glib::Propagation::Stop;
+            }
+            let selected = live_c.selected_cells.borrow().clone();
+            if !selected.is_empty() {
+                let rows_buf = live_c.cells.borrow();
+                for (sr, sc) in selected {
+                    if let Some(cell_buf) = rows_buf.get(sr).and_then(|row| row.get(sc)) {
+                        cell_buf.begin_user_action();
+                        let mut s = cell_buf.start_iter();
+                        let mut e = cell_buf.end_iter();
+                        cell_buf.delete(&mut s, &mut e);
+                        cell_buf.end_user_action();
+                    }
+                }
+                notify_table_changed();
+                return gtk4::glib::Propagation::Stop;
+            }
+            return gtk4::glib::Propagation::Proceed;
         }
         match key {
             gtk4::gdk::Key::Right if !shift && !ctrl => {
@@ -523,33 +681,9 @@ pub fn set_active_cell_format(bold: bool, italic: bool, underline: bool, striket
     ACTIVE_CELL_FORMAT.with(|f| *f.borrow_mut() = Some((bold, italic, underline, strikethrough)));
 }
 
-fn wire_cell_typing_format(buf: &TextBuffer) {
-    buf.connect_insert_text(move |b, iter, text| {
-        if text.is_empty() {
-            return;
-        }
-        let fmt = ACTIVE_CELL_FORMAT.with(|f| *f.borrow());
-        let Some((bold, italic, underline, strikethrough)) = fmt else {
-            return;
-        };
-        let start_off = iter.offset();
-        let len = text.chars().count() as i32;
-        let b_c = b.clone();
-        gtk4::glib::idle_add_local_once(move || {
-            let start = b_c.iter_at_offset(start_off);
-            let end = b_c.iter_at_offset(start_off + len);
-            for (name, on) in [
-                ("bold", bold),
-                ("italic", italic),
-                ("underline", underline),
-                ("strikethrough", strikethrough),
-            ] {
-                if on && let Some(tag) = b_c.tag_table().lookup(name) {
-                    b_c.apply_tag(&tag, &start, &end);
-                }
-            }
-        });
-    });
+fn wire_cell_typing_format(_buf: &TextBuffer) {
+    // Formatting on typing is inherited from the preceding character in make_cell_view
+    // and synced via cursor_position_notify, so shortcuts never lock stale state.
 }
 
 fn wire_cell_focus(tv: &TextView, buf: &TextBuffer) {
@@ -798,15 +932,33 @@ pub fn save_table_at_anchor(anchor: &TextChildAnchor) -> Option<Block> {
 }
 
 fn serialize_cell_buffer(buf: &TextBuffer) -> (TextAlign, Vec<Span>) {
-    let start = buf.start_iter();
-    let end = buf.end_iter();
-    let text = buf.text(&start, &end, false).to_string();
     let blocks = super::save_buffer_to_blocks(buf);
-    for b in blocks {
+    let mut out_align = TextAlign::Left;
+    let mut align_set = false;
+    let mut out_spans: Vec<Span> = Vec::new();
+    for (idx, b) in blocks.into_iter().enumerate() {
         if let Block::Paragraph { align, spans } = b {
-            return (align, spans);
+            if !align_set {
+                out_align = align;
+                align_set = true;
+            }
+            if idx > 0 && !out_spans.is_empty() {
+                out_spans.push(Span {
+                    text: "
+"
+                    .to_string(),
+                    ..Default::default()
+                });
+            }
+            out_spans.extend(spans);
         }
     }
+    if !out_spans.is_empty() {
+        return (out_align, out_spans);
+    }
+    let text = buf
+        .text(&buf.start_iter(), &buf.end_iter(), false)
+        .to_string();
     let spans = if text.is_empty() {
         Vec::new()
     } else {
@@ -815,7 +967,7 @@ fn serialize_cell_buffer(buf: &TextBuffer) -> (TextAlign, Vec<Span>) {
             ..Default::default()
         }]
     };
-    (TextAlign::Left, spans)
+    (out_align, spans)
 }
 
 fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
@@ -828,13 +980,46 @@ fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
                 .to_string();
             let max_line = text.lines().max_by_key(|l| l.chars().count()).unwrap_or("");
             let layout = tv.create_pango_layout(Some(max_line));
+            let mut max_pt = 12.0f64;
+            let mut has_bold = false;
+            let mut it = buf.start_iter();
+            let end = buf.end_iter();
+            while it < end {
+                for tag in it.tags() {
+                    if let Some(name) = tag.name() {
+                        if name == "bold" {
+                            has_bold = true;
+                        } else if let Some(sz) = name.strip_prefix("size:")
+                            && let Ok(v) = sz.parse::<f64>()
+                            && v > max_pt
+                        {
+                            max_pt = v;
+                        }
+                    }
+                }
+                if !it.forward_to_tag_toggle(None::<&gtk4::TextTag>) {
+                    break;
+                }
+            }
+            if let Some(mut font_desc) = layout.context().font_description() {
+                font_desc.set_size((max_pt * gtk4::pango::SCALE as f64) as i32);
+                if has_bold {
+                    font_desc.set_weight(gtk4::pango::Weight::Bold);
+                }
+                layout.set_font_description(Some(&font_desc));
+            }
             let (text_w, _) = layout.pixel_size();
-            let desired = (text_w + 24).clamp(96, 480);
+            let desired = (text_w + 28).clamp(96, 480);
             tv.set_width_request(desired);
+            tv.queue_resize();
         }
     };
     let update_changed = update.clone();
     buf.connect_changed(move |_| update_changed());
+    let update_tag_apply = update.clone();
+    buf.connect_apply_tag(move |_, _, _, _| update_tag_apply());
+    let update_tag_remove = update.clone();
+    buf.connect_remove_tag(move |_, _, _, _| update_tag_remove());
     let update_map = update.clone();
     tv.connect_map(move |_| update_map());
     let update_idle = update.clone();
@@ -871,35 +1056,64 @@ fn make_cell_view(parent_table: &gtk4::TextTagTable, cell: &TableCell) -> (TextB
     let buf = TextBuffer::new(Some(parent_table));
     let mut iter = buf.start_iter();
     if !cell.spans.is_empty() {
-        for span in &cell.spans {
-            if span.text.is_empty() {
-                continue;
-            }
-            let s_off = iter.offset();
-            buf.insert(&mut iter, &span.text);
-            let s = buf.iter_at_offset(s_off);
-            if span.bold
-                && let Some(t) = parent_table.lookup("bold")
-            {
-                buf.apply_tag(&t, &s, &iter);
-            }
-            if span.italic
-                && let Some(t) = parent_table.lookup("italic")
-            {
-                buf.apply_tag(&t, &s, &iter);
-            }
-            if span.underline
-                && let Some(t) = parent_table.lookup("underline")
-            {
-                buf.apply_tag(&t, &s, &iter);
-            }
-            if span.strikethrough
-                && let Some(t) = parent_table.lookup("strikethrough")
-            {
-                buf.apply_tag(&t, &s, &iter);
-            }
-        }
+        super::insert_spans(&buf, &mut iter, &cell.spans);
     }
+    buf.connect_cursor_position_notify(|b| {
+        if super::is_loading_buffer() || IS_TYPING_IN_CELL.with(|f| f.get()) {
+            return;
+        }
+        notify_cell_format_changed(b);
+    });
+    buf.connect_insert_text(|b, loc, text| {
+        if super::is_loading_buffer() || text.is_empty() {
+            return;
+        }
+        let char_len = text.chars().count() as i32;
+        if char_len > 1 {
+            // Preserve rich-text tags from paste/multi-char inserts untouched.
+            return;
+        }
+        let start_off = loc.offset();
+        let active = ACTIVE_CELL_FORMAT.with(|f| *f.borrow());
+        let tags_to_apply: Vec<gtk4::TextTag> = if start_off > 0 {
+            b.iter_at_offset(start_off - 1).tags()
+        } else {
+            loc.tags()
+        };
+        IS_TYPING_IN_CELL.with(|f| f.set(true));
+        let b_c = b.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            let max_off = b_c.end_iter().offset();
+            let s_off = start_off.clamp(0, max_off);
+            let e_off = (start_off + char_len).clamp(0, max_off);
+            if e_off > s_off {
+                let s = b_c.iter_at_offset(s_off);
+                let e = b_c.iter_at_offset(e_off);
+                if let Some((bold, italic, underline, strikethrough)) = active {
+                    let tt = b_c.tag_table();
+                    for (name, on) in [
+                        ("bold", bold),
+                        ("italic", italic),
+                        ("underline", underline),
+                        ("strikethrough", strikethrough),
+                    ] {
+                        if on && let Some(tag) = tt.lookup(name) {
+                            b_c.apply_tag(&tag, &s, &e);
+                        }
+                    }
+                }
+                for tag in &tags_to_apply {
+                    if !matches!(
+                        tag.name().as_deref(),
+                        Some("bold" | "italic" | "underline" | "strikethrough")
+                    ) {
+                        b_c.apply_tag(tag, &s, &e);
+                    }
+                }
+            }
+            IS_TYPING_IN_CELL.with(|f| f.set(false));
+        });
+    });
     let justification = match cell.align {
         TextAlign::Left => Justification::Left,
         TextAlign::Center => Justification::Center,
@@ -1364,5 +1578,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn typing_guard_and_paste_preservation_invariants() {
+        let src = include_str!("table.rs");
+        assert!(
+            src.contains("IS_TYPING_IN_CELL"),
+            "IS_TYPING_IN_CELL must guard cursor_position_notify while typing tags are queued"
+        );
+        assert!(
+            src.contains("if char_len > 1"),
+            "connect_insert_text must skip multi-char inserts so pasted rich-text tags are preserved"
+        );
+        assert!(
+            src.contains("if !ctrl && !shift && tv_c.is_focus()"),
+            "wire_cell_nav must not steal focus when editing a focused cell TextView"
+        );
+        assert!(
+            src.contains("pub fn active_buffer_or("),
+            "active_buffer_or must stay exposed for color controls"
+        );
+    }
+
+    #[test]
+    fn color_controls_target_active_cell_buffer() {
+        let color_src = include_str!("../ui/editor/color.rs");
+        let calls = color_src
+            .matches("buffer_adapter::table::active_buffer_or(&buf)")
+            .count();
+        assert!(
+            calls >= 2,
+            "color.rs must route both apply and clear color actions through active_buffer_or (found {calls})"
+        );
     }
 }

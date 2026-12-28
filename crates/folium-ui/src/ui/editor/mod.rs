@@ -439,6 +439,7 @@ pub fn build_editor_view(
         let buf_clip = buffer.clone();
         let tv_clip = text_view.clone();
         let rich_clip = Rc::clone(&rich_clipboard);
+        buffer_adapter::table::set_on_change(Rc::clone(&record_snapshot));
         let rec_clip = Rc::clone(&record_snapshot);
         let flag_clip = Rc::clone(&is_restoring_history);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
@@ -1008,6 +1009,20 @@ pub fn build_editor_view(
         let sz = Rc::clone(&current_font_size);
         let flag = Rc::clone(&is_restoring_history);
         let ins_flag = Rc::clone(&is_inserting_text);
+        let sync_cpn_tbl = Rc::clone(&sync_format_ui);
+        let sz_tbl = Rc::clone(&current_font_size);
+        let af_tbl = Rc::clone(&active_format);
+        let flag_tbl = Rc::clone(&is_restoring_history);
+        let ov_tbl = Rc::clone(&ov);
+        buffer_adapter::table::set_on_format_change(Rc::new(move |fmt| {
+            if *flag_tbl.borrow() {
+                return;
+            }
+            *ov_tbl.borrow_mut() = false;
+            *sz_tbl.borrow_mut() = fmt.font_size;
+            *af_tbl.borrow_mut() = fmt;
+            sync_cpn_tbl();
+        }));
         let sync_cpn = Rc::clone(&sync_format_ui);
         buffer.connect_cursor_position_notify(move |buf| {
             if *flag.borrow() || *ov.borrow() || *ins_flag.borrow() {

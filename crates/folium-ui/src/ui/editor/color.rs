@@ -184,10 +184,11 @@ pub fn build_color_controls(
                 }
             }
             *ov.borrow_mut() = true;
+            let target_buf = buffer_adapter::table::active_buffer_or(&buf);
             if is_fg {
-                buffer_adapter::apply_foreground(&buf, hex);
+                buffer_adapter::apply_foreground(&target_buf, hex);
             } else {
-                buffer_adapter::apply_background(&buf, hex);
+                buffer_adapter::apply_background(&target_buf, hex);
             }
             sync();
             rec();
@@ -210,7 +211,8 @@ pub fn build_color_controls(
                 }
             }
             *ov.borrow_mut() = true;
-            buffer_adapter::clear_color(&buf, if is_fg { "fg:" } else { "bg:" });
+            let target_buf = buffer_adapter::table::active_buffer_or(&buf);
+            buffer_adapter::clear_color(&target_buf, if is_fg { "fg:" } else { "bg:" });
             sync();
             rec();
         })

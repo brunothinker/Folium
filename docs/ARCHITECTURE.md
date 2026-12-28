@@ -166,6 +166,11 @@ Regras que precisam continuar valendo:
 - Seleção múltipla de células (clique com atraso de 250ms, `Ctrl`/clique, `Shift`+clique/setas), navegação por teclado e largura automática por célula.
 - Menu de 3 pontos (`PopoverMenu` em pilha com `.folium-menu`): adicionar/remover linha/coluna, copiar, recortar e excluir tabela.
 - `set_language` sincroniza as traduções do menu com o idioma configurado em `window.rs`.
+- **Sincronização de formatação**: `notify_cell_format_changed` atualiza `ACTIVE_CELL_FORMAT` e notifica a toolbar via `TABLE_ON_FORMAT_CHANGE` sempre que o cursor se move dentro da célula.
+- **Proteção ao digitar e colar**: `IS_TYPING_IN_CELL` bloqueia `cursor_position_notify` durante o `idle_add_local_once` de `connect_insert_text` (evitando perda de estilo após o 1º caractere), e inserções multi-caractere (`char_len > 1`) são ignoradas para preservar tags de texto colado (ex.: sublinhado e cor).
+- **Foco e seleção com mouse**: quando o `TextView` da célula já está focado (`tv_c.is_focus()`), cliques simples e arrastes pertencem apenas à seleção de texto — não roubam foco para o `Grid` nem disparam o timer de seleção de célula.
+- **Scroll**: transições de foco (`focus_cell_at`, `wire_cell_nav`) usam `preserve_scroll_value` / `restore_scroll_value` para evitar saltos no `ScrolledWindow`.
+- **Buffer ativo**: `active_buffer_or` expõe o `TextBuffer` da célula ativa para controles externos (como o seletor de cores).
  
 </details>
  
@@ -236,6 +241,7 @@ Regras que precisam continuar valendo:
 - `build_editor_view`: barra de formatação, área de texto, abas e barra inferior.
 - Desfazer e refazer por cópias dos blocos (até 100).
 - Autosave com atraso e salvamento ao fechar a janela.
+- Conecta `table::set_on_change` ao histórico (`record_snapshot`) e `table::set_on_format_change` à toolbar, limpando `override_active_format` quando o cursor se move dentro de uma célula.
  
 </details>
  
@@ -251,6 +257,7 @@ Regras que precisam continuar valendo:
 <summary><code>src/ui/editor/color.rs</code>: cor do texto e do fundo</summary>
  
 - Paleta, cores recentes e seletor personalizado.
+- Roteia aplicar e limpar cor via `buffer_adapter::table::active_buffer_or(&buf)` para funcionar tanto no editor principal quanto em trechos selecionados dentro de células da tabela.
  
 </details>
  
