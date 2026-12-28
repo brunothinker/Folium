@@ -1202,6 +1202,7 @@ fn make_cell_view(parent_table: &gtk4::TextTagTable, cell: &TableCell) -> (TextB
         .bottom_margin(6)
         .css_classes(["folium-table-cell"])
         .build();
+    tv.buffer().set_enable_undo(false);
     bind_auto_width(&tv, &buf);
 
     wire_cell_focus(&tv, &buf);
@@ -1233,6 +1234,7 @@ fn rebuild_grid(live: &LiveTable) {
                 .bottom_margin(6)
                 .css_classes(["folium-table-cell"])
                 .build();
+            tv.buffer().set_enable_undo(false);
             bind_auto_width(&tv, buf);
             wire_cell_focus(&tv, buf);
             wire_cell_nav(&tv, live, r, c);
@@ -1767,6 +1769,32 @@ mod tests {
         assert!(
             table_src.contains("notify_tag_remove();"),
             "bind_auto_width must schedule notify_table_changed on connect_remove_tag"
+        );
+    }
+
+    #[test]
+    fn unified_debounced_undo_invariants() {
+        let table_src = include_str!("table.rs");
+        let editor_src = include_str!("../ui/editor/mod.rs");
+
+        // Both make_cell_view and rebuild_grid must disable GTK's native per-cell undo
+        let disabled_undo = table_src
+            .matches("tv.buffer().set_enable_undo(false);")
+            .count();
+        assert!(
+            disabled_undo >= 2,
+            "both make_cell_view and rebuild_grid must call set_enable_undo(false) (found {disabled_undo})"
+        );
+
+        // Table edits must flow through the debounced schedule_snapshot, not raw record_snapshot
+        assert!(
+            editor_src
+                .contains("buffer_adapter::table::set_on_change(Rc::clone(&schedule_snapshot));"),
+            "editor/mod.rs must wire table::set_on_change to schedule_snapshot"
+        );
+        assert!(
+            editor_src.contains("is_alphanumeric()"),
+            "schedule_snapshot must guard against splitting words mid-word"
         );
     }
 }

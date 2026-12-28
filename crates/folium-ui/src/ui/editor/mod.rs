@@ -395,31 +395,63 @@ pub fn build_editor_view(
         })
     };
 
-    {
-        let pending = Rc::new(RefCell::new(false));
-        let schedule = {
-            let rec = Rc::clone(&record_snapshot);
-            let pending = Rc::clone(&pending);
-            let flag = Rc::clone(&is_restoring_history);
-            Rc::new(move || {
-                if *flag.borrow() || *pending.borrow() {
-                    return;
-                }
-                *pending.borrow_mut() = true;
-                let rec_c = Rc::clone(&rec);
-                let pending_c = Rc::clone(&pending);
-                gtk4::glib::idle_add_local_once(move || {
-                    *pending_c.borrow_mut() = false;
+    let schedule_snapshot: Rc<dyn Fn()> = {
+        let src: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let rec = Rc::clone(&record_snapshot);
+        let flag = Rc::clone(&is_restoring_history);
+        let buf_sched = buffer.clone();
+        Rc::new(move || {
+            if *flag.borrow() {
+                return;
+            }
+            if let Some(id) = src.borrow_mut().take() {
+                id.remove();
+            }
+            let rec_c = Rc::clone(&rec);
+            let src_c = Rc::clone(&src);
+            let buf_c = buf_sched.clone();
+            let id = gtk4::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(500),
+                move || {
+                    src_c.borrow_mut().take();
+                    // Avoid splitting a word in half: check the char right before the cursor
+                    // in the active cell buffer (if any) or in the main editor buffer.
+                    let active_buf = buffer_adapter::table::active_buffer_or(&buf_c);
+                    let pos = active_buf.cursor_position();
+                    if pos > 0 {
+                        let end = active_buf.iter_at_offset(pos);
+                        let mut start = end;
+                        if start.backward_char() {
+                            let ch_str = active_buf.text(&start, &end, false);
+                            if ch_str.chars().next().is_some_and(|c| c.is_alphanumeric()) {
+                                // Still inside a word: postpone snapshot until a boundary or longer pause.
+                                let rec_r = Rc::clone(&rec_c);
+                                let src_r = Rc::clone(&src_c);
+                                let retry = gtk4::glib::timeout_add_local_once(
+                                    std::time::Duration::from_millis(500),
+                                    move || {
+                                        src_r.borrow_mut().take();
+                                        rec_r();
+                                    },
+                                );
+                                *src_c.borrow_mut() = Some(retry);
+                                return;
+                            }
+                        }
+                    }
                     rec_c();
-                });
-            })
-        };
-        // Deferred so a multi-step edit becomes a single undo entry.
-        let s0 = Rc::clone(&schedule);
+                },
+            );
+            *src.borrow_mut() = Some(id);
+        })
+    };
+    {
+        // Debounced so rapid typing becomes a single undo entry instead of per-character.
+        let s0 = Rc::clone(&schedule_snapshot);
         buffer.connect_changed(move |_| s0());
-        let s1 = Rc::clone(&schedule);
+        let s1 = Rc::clone(&schedule_snapshot);
         buffer.connect_apply_tag(move |_, _, _, _| s1());
-        let s2 = Rc::clone(&schedule);
+        let s2 = Rc::clone(&schedule_snapshot);
         buffer.connect_remove_tag(move |_, _, _, _| s2());
     }
 
@@ -439,7 +471,7 @@ pub fn build_editor_view(
         let buf_clip = buffer.clone();
         let tv_clip = text_view.clone();
         let rich_clip = Rc::clone(&rich_clipboard);
-        buffer_adapter::table::set_on_change(Rc::clone(&record_snapshot));
+        buffer_adapter::table::set_on_change(Rc::clone(&schedule_snapshot));
         let rec_clip = Rc::clone(&record_snapshot);
         let flag_clip = Rc::clone(&is_restoring_history);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
