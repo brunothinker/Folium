@@ -525,18 +525,25 @@ fn wire_cell_nav(tv: &TextView, live: &LiveTable, r: usize, c: usize) {
             }
             let selected = live_c.selected_cells.borrow().clone();
             if !selected.is_empty() {
-                let rows_buf = live_c.cells.borrow();
-                for (sr, sc) in selected {
-                    if let Some(cell_buf) = rows_buf.get(sr).and_then(|row| row.get(sc)) {
-                        cell_buf.begin_user_action();
-                        let mut s = cell_buf.start_iter();
-                        let mut e = cell_buf.end_iter();
-                        cell_buf.delete(&mut s, &mut e);
-                        cell_buf.end_user_action();
+                if key == gtk4::gdk::Key::Delete {
+                    ACTIVE_TABLE.with(|t| *t.borrow_mut() = Some(live_c.clone()));
+                    if delete_selected_cells() {
+                        return gtk4::glib::Propagation::Stop;
                     }
+                } else {
+                    let rows_buf = live_c.cells.borrow();
+                    for (sr, sc) in selected {
+                        if let Some(cell_buf) = rows_buf.get(sr).and_then(|row| row.get(sc)) {
+                            cell_buf.begin_user_action();
+                            let mut s = cell_buf.start_iter();
+                            let mut e = cell_buf.end_iter();
+                            cell_buf.delete(&mut s, &mut e);
+                            cell_buf.end_user_action();
+                        }
+                    }
+                    notify_table_changed();
+                    return gtk4::glib::Propagation::Stop;
                 }
-                notify_table_changed();
-                return gtk4::glib::Propagation::Stop;
             }
             return gtk4::glib::Propagation::Proceed;
         }
@@ -773,80 +780,117 @@ pub fn copy_selected_cells(cut: bool) -> bool {
         display.clipboard().set_text(&plain);
     }
     if cut {
-        let sel: Vec<(usize, usize)> = live.selected_cells.borrow().iter().copied().collect();
-        let mut need_rebuild = false;
-        {
-            let mut rows_buf = live.cells.borrow_mut();
-            let total_r = rows_buf.len();
-            let total_c = rows_buf.first().map(|r| r.len()).unwrap_or(0);
+        delete_selected_cells();
+    }
+    true
+}
 
-            if total_r > 0 && total_c > 0 && !sel.is_empty() {
-                let mut full_rows: Vec<usize> = (0..total_r)
-                    .filter(|&r| (0..total_c).all(|c| sel.contains(&(r, c))))
-                    .collect();
-                let mut full_cols: Vec<usize> = (0..total_c)
-                    .filter(|&c| (0..total_r).all(|r| sel.contains(&(r, c))))
-                    .collect();
+/// Clears text in all currently selected cells without deleting rows, columns, or the table.
+pub fn clear_selected_cells() -> bool {
+    let Some(live) = ACTIVE_TABLE.with(|t| t.borrow().clone()) else {
+        return false;
+    };
+    let sel: Vec<(usize, usize)> = live.selected_cells.borrow().iter().copied().collect();
+    if sel.is_empty() {
+        return false;
+    }
+    let rows_buf = live.cells.borrow();
+    for (r, c) in sel {
+        if let Some(cell_buf) = rows_buf.get(r).and_then(|row| row.get(c)) {
+            cell_buf.begin_user_action();
+            let mut s = cell_buf.start_iter();
+            let mut e = cell_buf.end_iter();
+            cell_buf.delete(&mut s, &mut e);
+            cell_buf.end_user_action();
+        }
+    }
+    true
+}
 
-                if full_rows.len() == total_r && full_cols.len() == total_c {
-                    let wrapper = live.wrapper.clone();
-                    let main_buf = wrapper
-                        .parent()
-                        .and_then(|p| p.downcast::<TextView>().ok())
-                        .map(|tv| tv.buffer());
-                    drop(rows_buf);
-                    live.selected_cells.borrow_mut().clear();
-                    clear_active_table_state();
-                    if let Some(buf) = main_buf {
-                        let wrapper_c = wrapper.clone();
-                        gtk4::glib::idle_add_local_once(move || {
-                            let mut iter = buf.start_iter();
-                            loop {
-                                if let Some(anchor) = iter.child_anchor()
-                                    && anchor.widgets().iter().any(|w| w == &wrapper_c)
-                                {
-                                    let line = iter.line();
-                                    crate::buffer_adapter::delete_divider_line(&buf, line);
-                                    break;
-                                }
-                                if !iter.forward_char() {
-                                    break;
-                                }
+/// Structurally deletes selected full table, full rows, or full columns without touching the clipboard.
+/// For partial cell selections, clears text in the selected cells.
+pub fn delete_selected_cells() -> bool {
+    let Some(live) = ACTIVE_TABLE.with(|t| t.borrow().clone()) else {
+        return false;
+    };
+    let sel: Vec<(usize, usize)> = live.selected_cells.borrow().iter().copied().collect();
+    if sel.is_empty() {
+        return false;
+    }
+    let mut need_rebuild = false;
+    {
+        let mut rows_buf = live.cells.borrow_mut();
+        let total_r = rows_buf.len();
+        let total_c = rows_buf.first().map(|r| r.len()).unwrap_or(0);
+
+        if total_r > 0 && total_c > 0 {
+            let mut full_rows: Vec<usize> = (0..total_r)
+                .filter(|&r| (0..total_c).all(|c| sel.contains(&(r, c))))
+                .collect();
+            let mut full_cols: Vec<usize> = (0..total_c)
+                .filter(|&c| (0..total_r).all(|r| sel.contains(&(r, c))))
+                .collect();
+
+            if full_rows.len() == total_r && full_cols.len() == total_c {
+                let wrapper = live.wrapper.clone();
+                let main_buf = wrapper
+                    .parent()
+                    .and_then(|p| p.downcast::<TextView>().ok())
+                    .map(|tv| tv.buffer());
+                drop(rows_buf);
+                live.selected_cells.borrow_mut().clear();
+                clear_active_table_state();
+                if let Some(buf) = main_buf {
+                    let wrapper_c = wrapper.clone();
+                    gtk4::glib::idle_add_local_once(move || {
+                        let mut iter = buf.start_iter();
+                        loop {
+                            if let Some(anchor) = iter.child_anchor()
+                                && anchor.widgets().iter().any(|w| w == &wrapper_c)
+                            {
+                                let line = iter.line();
+                                crate::buffer_adapter::delete_divider_line(&buf, line);
+                                notify_table_changed();
+                                break;
                             }
-                        });
-                    }
-                    return true;
-                } else if !full_rows.is_empty() && full_rows.len() < total_r {
-                    full_rows.sort_unstable_by(|a, b| b.cmp(a));
-                    for r in full_rows {
-                        rows_buf.remove(r);
-                    }
-                    need_rebuild = true;
-                } else if !full_cols.is_empty() && full_cols.len() < total_c {
-                    full_cols.sort_unstable_by(|a, b| b.cmp(a));
-                    for row in rows_buf.iter_mut() {
-                        for &c in &full_cols {
-                            if c < row.len() {
-                                row.remove(c);
+                            if !iter.forward_char() {
+                                break;
                             }
                         }
-                    }
-                    need_rebuild = true;
-                } else {
-                    for &(r, c) in &sel {
-                        if let Some(cell_buf) = rows_buf.get(r).and_then(|row| row.get(c)) {
-                            cell_buf.set_text("");
+                    });
+                }
+                return true;
+            } else if !full_rows.is_empty() && full_rows.len() < total_r {
+                full_rows.sort_unstable_by(|a, b| b.cmp(a));
+                for r in full_rows {
+                    rows_buf.remove(r);
+                }
+                need_rebuild = true;
+            } else if !full_cols.is_empty() && full_cols.len() < total_c {
+                full_cols.sort_unstable_by(|a, b| b.cmp(a));
+                for row in rows_buf.iter_mut() {
+                    for &c in &full_cols {
+                        if c < row.len() {
+                            row.remove(c);
                         }
+                    }
+                }
+                need_rebuild = true;
+            } else {
+                for &(r, c) in &sel {
+                    if let Some(cell_buf) = rows_buf.get(r).and_then(|row| row.get(c)) {
+                        cell_buf.set_text("");
                     }
                 }
             }
         }
-
-        if need_rebuild {
-            live.selected_cells.borrow_mut().clear();
-            rebuild_grid(&live);
-        }
     }
+
+    if need_rebuild {
+        live.selected_cells.borrow_mut().clear();
+        rebuild_grid(&live);
+    }
+    notify_table_changed();
     true
 }
 
@@ -1320,8 +1364,7 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 let del_sec = gtk4::gio::Menu::new();
                 let del_item =
                     gtk4::gio::MenuItem::new(Some(&tr("table.delete")), Some("tbl.delete"));
-                let del_accel = TABLE_EDITOR_DELETE.with(|d| d.borrow().clone());
-                del_item.set_attribute_value("accel", Some(&del_accel.to_variant()));
+                del_item.set_attribute_value("accel", Some(&"Delete".to_variant()));
                 del_sec.append_item(&del_item);
                 menu_model.append_section(None, &del_sec);
 

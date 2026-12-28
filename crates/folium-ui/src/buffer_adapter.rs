@@ -385,6 +385,17 @@ pub fn is_divider_line(buffer: &TextBuffer, line: i32) -> bool {
     is_div || is_tbl
 }
 
+/// Returns true if the given line has the `block:table` tag.
+pub fn is_table_line(buffer: &TextBuffer, line: i32) -> bool {
+    let Some(iter) = buffer.iter_at_line(line) else {
+        return false;
+    };
+    buffer
+        .tag_table()
+        .lookup("block:table")
+        .is_some_and(|t| iter.has_tag(&t))
+}
+
 /// Deletes an entire divider line and clears the `block:divider` tag so the line is editable again.
 pub fn delete_divider_line(buffer: &TextBuffer, line: i32) -> bool {
     if !is_divider_line(buffer, line) {

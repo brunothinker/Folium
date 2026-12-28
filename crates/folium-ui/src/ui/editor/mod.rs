@@ -457,6 +457,17 @@ pub fn build_editor_view(
                 if name.eq_ignore_ascii_case("x")
                     && buffer_adapter::table::copy_selected_cells(true)
                 {
+                    return gtk4::glib::Propagation::Stop;
+                }
+            }
+            if !mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+                && !mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
+            {
+                if key == gtk4::gdk::Key::Delete && buffer_adapter::table::delete_selected_cells() {
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gtk4::gdk::Key::BackSpace && buffer_adapter::table::clear_selected_cells()
+                {
                     rec_clip();
                     return gtk4::glib::Propagation::Stop;
                 }
@@ -468,14 +479,19 @@ pub fn build_editor_view(
                 let cursor_iter = buf_clip.iter_at_offset(buf_clip.cursor_position());
                 let cur_line = cursor_iter.line();
                 if buffer_adapter::is_divider_line(&buf_clip, cur_line) {
-                    buffer_adapter::delete_divider_line(&buf_clip, cur_line);
-                    rec_clip();
+                    if key == gtk4::gdk::Key::Delete
+                        || !buffer_adapter::is_table_line(&buf_clip, cur_line)
+                    {
+                        buffer_adapter::delete_divider_line(&buf_clip, cur_line);
+                        rec_clip();
+                    }
                     return gtk4::glib::Propagation::Stop;
                 }
                 if key == gtk4::gdk::Key::BackSpace
                     && cursor_iter.line_offset() == 0
                     && cur_line > 0
                     && buffer_adapter::is_divider_line(&buf_clip, cur_line - 1)
+                    && !buffer_adapter::is_table_line(&buf_clip, cur_line - 1)
                 {
                     buffer_adapter::delete_divider_line(&buf_clip, cur_line - 1);
                     rec_clip();
