@@ -1797,4 +1797,13 @@ mod tests {
             "schedule_snapshot must guard against splitting words mid-word"
         );
     }
+
+    #[test]
+    fn editor_viewport_disables_scroll_to_focus() {
+        let editor_src = include_str!("../ui/editor/mod.rs");
+        assert!(
+            editor_src.contains("vp.set_scroll_to_focus(false);"),
+            "editor ScrolledWindow Viewport must disable scroll_to_focus to prevent jumping to top on focus"
+        );
+    }
 }

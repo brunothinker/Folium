@@ -1844,14 +1844,21 @@ pub fn build_editor_view(
         .build();
     editor_box.append(&editor_topbar);
     editor_box.append(&topbar_bottom_sep);
-    editor_box.append(
-        &gtk4::ScrolledWindow::builder()
-            .child(&page_frame)
-            .vexpand(true)
-            .overlay_scrolling(false)
-            .vscrollbar_policy(gtk4::PolicyType::Always)
-            .build(),
-    );
+    let editor_scroll = gtk4::ScrolledWindow::builder()
+        .child(&page_frame)
+        .vexpand(true)
+        .overlay_scrolling(false)
+        .vscrollbar_policy(gtk4::PolicyType::Always)
+        .build();
+    if let Some(vp) = editor_scroll
+        .child()
+        .and_then(|w| w.downcast::<gtk4::Viewport>().ok())
+    {
+        // Prevent GTK's automatic scroll-to-focus from jumping to the top of the note
+        // when clicking embedded tables or refocusing the editor.
+        vp.set_scroll_to_focus(false);
+    }
+    editor_box.append(&editor_scroll);
     editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     editor_box.append(&status_bar);
 
