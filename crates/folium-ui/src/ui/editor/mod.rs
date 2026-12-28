@@ -510,6 +510,12 @@ pub fn build_editor_view(
             if matches!(key, gtk4::gdk::Key::BackSpace | gtk4::gdk::Key::Delete) {
                 let cursor_iter = buf_clip.iter_at_offset(buf_clip.cursor_position());
                 let cur_line = cursor_iter.line();
+                if key == gtk4::gdk::Key::BackSpace
+                    && buffer_adapter::table::clear_tables_in_selection(&buf_clip)
+                {
+                    rec_clip();
+                    return gtk4::glib::Propagation::Stop;
+                }
                 if buffer_adapter::is_divider_line(&buf_clip, cur_line) {
                     if key == gtk4::gdk::Key::Delete
                         || !buffer_adapter::is_table_line(&buf_clip, cur_line)

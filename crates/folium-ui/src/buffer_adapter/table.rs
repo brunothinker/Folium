@@ -785,8 +785,19 @@ pub fn copy_selected_cells(cut: bool) -> bool {
     true
 }
 
-/// Clears text in all currently selected cells without deleting rows, columns, or the table.
+/// Clears text in the active cell's text selection (if any), or in all currently
+/// selected cells, without deleting rows, columns, or the table.
 pub fn clear_selected_cells() -> bool {
+    if let Some(cell_buf) = ACTIVE_CELL_BUFFER.with(|b| b.borrow().clone())
+        && cell_buf.has_selection()
+        && let Some((mut s, mut e)) = cell_buf.selection_bounds()
+    {
+        cell_buf.begin_user_action();
+        cell_buf.delete(&mut s, &mut e);
+        cell_buf.end_user_action();
+        notify_table_changed();
+        return true;
+    }
     let Some(live) = ACTIVE_TABLE.with(|t| t.borrow().clone()) else {
         return false;
     };
@@ -804,7 +815,52 @@ pub fn clear_selected_cells() -> bool {
             cell_buf.end_user_action();
         }
     }
+    notify_table_changed();
     true
+}
+
+/// Clears text in every table anchored within the main buffer's selection (or current line),
+/// keeping the table structure intact.
+pub fn clear_tables_in_selection(main: &TextBuffer) -> bool {
+    let (start_line, end_line) = if let Some((s, e)) = main.selection_bounds() {
+        (s.line(), e.line())
+    } else {
+        let cur = main.iter_at_offset(main.cursor_position()).line();
+        (cur, cur)
+    };
+    let mut cleared = false;
+    for line in start_line..=end_line {
+        let Some(mut iter) = main.iter_at_line(line) else {
+            continue;
+        };
+        loop {
+            if let Some(anchor) = iter.child_anchor()
+                && is_table_anchor(&iter, main)
+            {
+                let key = anchor_key(&anchor);
+                if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
+                    let rows_buf = live.cells.borrow();
+                    for row in rows_buf.iter() {
+                        for cell_buf in row.iter() {
+                            cell_buf.begin_user_action();
+                            let mut s = cell_buf.start_iter();
+                            let mut e = cell_buf.end_iter();
+                            cell_buf.delete(&mut s, &mut e);
+                            cell_buf.end_user_action();
+                        }
+                    }
+                    cleared = true;
+                }
+            }
+            if iter.ends_line() || !iter.forward_char() {
+                break;
+            }
+        }
+    }
+    if cleared {
+        notify_table_changed();
+    }
+    cleared
 }
 
 /// Structurally deletes selected full table, full rows, or full columns without touching the clipboard.
@@ -1804,6 +1860,38 @@ mod tests {
         assert!(
             editor_src.contains("vp.set_scroll_to_focus(false);"),
             "editor ScrolledWindow Viewport must disable scroll_to_focus to prevent jumping to top on focus"
+        );
+    }
+
+    #[test]
+    fn backspace_clears_text_selection_and_selected_table_lines() {
+        let table_src = include_str!("table.rs");
+        let editor_src = include_str!("../ui/editor/mod.rs");
+
+        // clear_selected_cells must check active cell text selection before clearing whole cells
+        let clear_fn = table_src
+            .split("pub fn clear_selected_cells()")
+            .nth(1)
+            .expect("table.rs must define clear_selected_cells");
+        let active_pos = clear_fn
+            .find("ACTIVE_CELL_BUFFER")
+            .expect("clear_selected_cells must inspect ACTIVE_CELL_BUFFER");
+        let sel_pos = clear_fn
+            .find("live.selected_cells")
+            .expect("clear_selected_cells must fall back to live.selected_cells");
+        assert!(
+            active_pos < sel_pos,
+            "clear_selected_cells must prioritize active cell text selection over whole-cell selection"
+        );
+
+        // clear_tables_in_selection must exist and be wired to BackSpace in editor/mod.rs
+        assert!(
+            table_src.contains("pub fn clear_tables_in_selection("),
+            "table.rs must expose clear_tables_in_selection"
+        );
+        assert!(
+            editor_src.contains("buffer_adapter::table::clear_tables_in_selection(&buf_clip)"),
+            "editor/mod.rs must call clear_tables_in_selection on BackSpace"
         );
     }
 }
