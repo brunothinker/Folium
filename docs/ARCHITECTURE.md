@@ -11,6 +11,45 @@ Local note-taking app for Linux (GTK4/Libadwaita), written in Rust. Click a file
 
 The dependency is strictly one-way: `folium-ui` uses `folium-core`.
 
+## Repository Layout
+
+```text
+.
+├── Cargo.toml
+├── docs/
+│   └── ARCHITECTURE.md
+├── resources/
+│   └── icons/folium_icon.png
+└── crates/
+    ├── folium-core/
+    │   ├── src/
+    │   │   ├── lib.rs
+    │   │   ├── error.rs
+    │   │   ├── config.rs
+    │   │   ├── models/ (mod.rs, note.rs, folder.rs, block.rs)
+    │   │   └── storage/ (mod.rs, vault.rs)
+    │   └── tests/ (config.rs, vault_edges.rs, vault_flow.rs)
+    └── folium-ui/
+        ├── locales/ (en.json, pt-BR.json)
+        └── src/
+            ├── main.rs
+            ├── window.rs
+            ├── state.rs
+            ├── buffer_adapter.rs
+            ├── buffer_adapter/ (table.rs, tests.rs)
+            ├── shortcuts.rs
+            ├── shortcuts/tests.rs
+            ├── i18n.rs
+            └── ui/
+                ├── mod.rs
+                ├── sidebar.rs
+                ├── sidebar/tests.rs
+                ├── trash.rs
+                ├── settings.rs
+                ├── settings_shortcuts.rs
+                └── editor/ (mod.rs, caret.rs, color.rs, css.rs, find.rs, zoom.rs)
+```
+
 ## On-Disk Layout
 
 ```text
@@ -164,7 +203,7 @@ Rules that must keep holding:
 - GTK4 `Grid` embedded in a `TextChildAnchor` tagged `block:table`.
 - `LIVE_TABLES` holds live cell state keyed by anchor — **never remove** individual entries on anchor `cut`/`delete`, or `Ctrl+Z` restores an empty table.
 - Multi-cell selection (250ms single-click delay, `Ctrl`+click, `Shift`+click/arrows), keyboard navigation, and per-cell auto width.
-- 3-dot menu (`PopoverMenu` stacked with `.folium-menu`): add/remove row/column, copy, cut, and delete table.
+- 3-dot menu (`PopoverMenu` stacked with `.folium-menu`): add/remove row/column, alignment (`toolbar.align*` locale keys via `tbl.align_*` actions), copy, cut, and delete table.
 - `set_language` syncs menu translations with the language configured in `window.rs`.
 - **Format sync**: `notify_cell_format_changed` updates `ACTIVE_CELL_FORMAT` and notifies the toolbar via `TABLE_ON_FORMAT_CHANGE` whenever the cursor moves inside a cell.
 - **Typing & paste guards**: `IS_TYPING_IN_CELL` suppresses `cursor_position_notify` during the `idle_add_local_once` in `connect_insert_text` (preventing style loss after the first typed char), and multi-char inserts (`char_len > 1`) are skipped to preserve pasted rich-text tags.
@@ -172,6 +211,7 @@ Rules that must keep holding:
 - **Unified Undo/Redo**: `make_cell_view` and `rebuild_grid` disable GTK's native per-cell undo (`tv.buffer().set_enable_undo(false)`) so `Ctrl+Z`/`Ctrl+Y` inside cells share the editor's global stack.
 - **BackSpace vs Delete**: `BackSpace` only clears text — `clear_selected_cells` prioritizes active cell text selection (`ACTIVE_CELL_BUFFER`) before clearing cells in `selected_cells`, and `clear_tables_in_selection` clears tables selected in the main buffer while preserving structure. `Delete` performs structural removal (rows, columns, or whole table).
 - **Scroll**: focus transitions (`focus_cell_at`, `wire_cell_nav`) use `preserve_scroll_value` / `restore_scroll_value` alongside `vp.set_scroll_to_focus(false)` on the editor's `Viewport` to prevent jumping to the top.
+- **Table alignment & menu positioning**: `outer` stays full-width (`width_request(width)`, `hexpand(true)`) because GTK `TextChildAnchor` ignores child `halign`; an `inner` `GtkBox` wraps `[grid, menu_btn]` and receives `halign`/`hexpand` so the 3-dot button follows the table across Left/Center/Right/Justify. `apply_alignment_to_tables_in_selection` aligns tables anchored in the main buffer selection, and `bind_auto_width` + `make_cell_view` keep cell `TextView` justification synced with `align:*` tags.
 - **Active buffer**: `active_buffer_or` exposes the active cell `TextBuffer` for external controls (such as color pickers).
 
 </details>
@@ -324,7 +364,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/buffer_adapter/table.rs (tests module)</code>: interactive table invariants</summary>
 
-- `LIVE_TABLES` retention, typing/paste guards, color routing, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, and `BackSpace` text/table-line clearing.
+- `LIVE_TABLES` retention, typing/paste guards, color routing, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, `BackSpace` text/table-line clearing, and table alignment menu/layout invariants.
 
 </details>
 

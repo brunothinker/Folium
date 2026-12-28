@@ -1312,9 +1312,10 @@ pub fn build_editor_view(
             let btn_al = align_btn.clone();
             let pa_sync = Rc::clone(&pending_align);
             *sync_align_ui_slot.borrow_mut() = Some(Rc::new(move || {
-                let align = pa_sync
-                    .borrow()
-                    .unwrap_or_else(|| buffer_adapter::current_line_alignment(&buf_al));
+                let align = pa_sync.borrow().unwrap_or_else(|| {
+                    let target = buffer_adapter::table::active_buffer_or(&buf_al);
+                    buffer_adapter::current_line_alignment(&target)
+                });
                 let icon = match align {
                     TextAlign::Left => "format-justify-left-symbolic",
                     TextAlign::Center => "format-justify-center-symbolic",
@@ -1371,8 +1372,13 @@ pub fn build_editor_view(
                 } else {
                     None
                 };
-                for tb in &buffer_adapter::table::target_buffers(&buf) {
+                let targets = buffer_adapter::table::target_buffers(&buf);
+                let applying_to_main = targets.len() == 1 && targets[0] == buf;
+                for tb in &targets {
                     buffer_adapter::apply_alignment(tb, align);
+                }
+                if applying_to_main {
+                    buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);
                 }
                 menu_btn.set_icon_name(icon);
                 rec();

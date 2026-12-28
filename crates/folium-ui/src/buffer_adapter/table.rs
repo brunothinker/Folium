@@ -819,6 +819,46 @@ pub fn clear_selected_cells() -> bool {
     true
 }
 
+/// Applies horizontal alignment to every table anchored within the main buffer's selection (or current line).
+pub fn apply_alignment_to_tables_in_selection(main: &TextBuffer, align: TextAlign) -> bool {
+    let (start_line, end_line) = if let Some((s, e)) = main.selection_bounds() {
+        (s.line(), e.line())
+    } else {
+        let cur = main.iter_at_offset(main.cursor_position()).line();
+        (cur, cur)
+    };
+    let mut updated = false;
+    for line in start_line..=end_line {
+        let Some(mut iter) = main.iter_at_line(line) else {
+            continue;
+        };
+        loop {
+            if let Some(anchor) = iter.child_anchor()
+                && is_table_anchor(&iter, main)
+            {
+                let key = anchor_key(&anchor);
+                if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
+                    *live.align.borrow_mut() = align;
+                    apply_table_alignment(
+                        &live.wrapper,
+                        &live.grid,
+                        align,
+                        *live.inner_width.borrow(),
+                    );
+                    updated = true;
+                }
+            }
+            if iter.ends_line() || !iter.forward_char() {
+                break;
+            }
+        }
+    }
+    if updated {
+        notify_table_changed();
+    }
+    updated
+}
+
 /// Clears text in every table anchored within the main buffer's selection (or current line),
 /// keeping the table structure intact.
 pub fn clear_tables_in_selection(main: &TextBuffer) -> bool {
@@ -1143,31 +1183,84 @@ fn bind_auto_width(tv: &TextView, buf: &TextBuffer) {
         update_tag_remove();
         notify_tag_remove();
     });
+    let tv_j = tv.clone();
+    let buf_j = buf.clone();
+    let sync_just = Rc::new(move || {
+        let j = match super::current_line_alignment(&buf_j) {
+            TextAlign::Left => Justification::Left,
+            TextAlign::Center => Justification::Center,
+            TextAlign::Right => Justification::Right,
+            TextAlign::Justify => Justification::Fill,
+        };
+        tv_j.set_justification(j);
+    });
+    let sj_apply = sync_just.clone();
+    buf.connect_apply_tag(move |_, tag, _, _| {
+        if tag.name().is_some_and(|n| n.starts_with("align:")) {
+            sj_apply();
+        }
+    });
+    let sj_remove = sync_just.clone();
+    buf.connect_remove_tag(move |_, tag, _, _| {
+        if tag.name().is_some_and(|n| n.starts_with("align:")) {
+            sj_remove();
+        }
+    });
+    sync_just();
     tv.connect_map(move |_| update());
     schedule_fit_width(tv);
 }
 
 fn apply_table_alignment(wrapper: &GtkBox, grid: &Grid, align: TextAlign, inner_width: i32) {
     let width = inner_width.max(240);
+    let set_cells_expand = |expand: bool| {
+        let mut child = grid.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            if widget.is::<TextView>() {
+                widget.set_hexpand(expand);
+            }
+        }
+    };
     wrapper.set_width_request(width);
     wrapper.set_halign(Align::Fill);
     wrapper.set_hexpand(true);
+    let inner = wrapper.first_child();
+    if let Some(ref box_inner) = inner {
+        box_inner.set_hexpand(true);
+    }
     match align {
         TextAlign::Left => {
-            grid.set_halign(Align::Start);
+            if let Some(ref box_inner) = inner {
+                box_inner.set_halign(Align::Start);
+            }
             grid.set_hexpand(false);
+            grid.set_halign(Align::Start);
+            set_cells_expand(false);
         }
         TextAlign::Center => {
-            grid.set_halign(Align::Center);
+            if let Some(ref box_inner) = inner {
+                box_inner.set_halign(Align::Center);
+            }
             grid.set_hexpand(false);
+            grid.set_halign(Align::Start);
+            set_cells_expand(false);
         }
         TextAlign::Right => {
-            grid.set_halign(Align::End);
+            if let Some(ref box_inner) = inner {
+                box_inner.set_halign(Align::End);
+            }
             grid.set_hexpand(false);
+            grid.set_halign(Align::Start);
+            set_cells_expand(false);
         }
         TextAlign::Justify => {
-            grid.set_halign(Align::Fill);
+            if let Some(ref box_inner) = inner {
+                box_inner.set_halign(Align::Fill);
+            }
             grid.set_hexpand(true);
+            grid.set_halign(Align::Fill);
+            set_cells_expand(true);
         }
     }
 }
@@ -1177,6 +1270,9 @@ fn make_cell_view(parent_table: &gtk4::TextTagTable, cell: &TableCell) -> (TextB
     let mut iter = buf.start_iter();
     if !cell.spans.is_empty() {
         super::insert_spans(&buf, &mut iter, &cell.spans);
+    }
+    if cell.align != TextAlign::Left {
+        super::apply_alignment(&buf, cell.align);
     }
     buf.connect_cursor_position_notify(|b| {
         if super::is_loading_buffer() || IS_TYPING_IN_CELL.with(|f| f.get()) {
@@ -1437,6 +1533,13 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 rem_sub.append(Some(&tr("table.row")), Some("tbl.rem_row"));
                 rem_sub.append(Some(&tr("table.col")), Some("tbl.rem_col"));
                 menu_model.append_submenu(Some(&tr("table.remove")), &rem_sub);
+
+                let align_sub = gtk4::gio::Menu::new();
+                align_sub.append(Some(&tr("toolbar.align_left")), Some("tbl.align_left"));
+                align_sub.append(Some(&tr("toolbar.align_center")), Some("tbl.align_center"));
+                align_sub.append(Some(&tr("toolbar.align_right")), Some("tbl.align_right"));
+                align_sub.append(Some(&tr("toolbar.align_justify")), Some("tbl.align_justify"));
+                menu_model.append_submenu(Some(&tr("toolbar.align")), &align_sub);
                 let clip_sec = gtk4::gio::Menu::new();
                 let copy_item = gtk4::gio::MenuItem::new(Some(&tr("table.copy")), Some("tbl.copy"));
                 copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
@@ -1509,8 +1612,13 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     });
                 }
 
-                outer.append(&grid);
-                outer.append(&menu_btn);
+                let inner = GtkBox::builder()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(4)
+                    .build();
+                inner.append(&grid);
+                inner.append(&menu_btn);
+                outer.append(&inner);
 
                 let live = LiveTable {
                     selected_cells: Rc::new(RefCell::new(HashSet::new())),
@@ -1525,6 +1633,27 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 apply_table_alignment(&outer, &grid, init_align, inner_width);
 
                 let actions = gtk4::gio::SimpleActionGroup::new();
+
+                for (act_name, target_align) in [
+                    ("align_left", TextAlign::Left),
+                    ("align_center", TextAlign::Center),
+                    ("align_right", TextAlign::Right),
+                    ("align_justify", TextAlign::Justify),
+                ] {
+                    let act = gtk4::gio::SimpleAction::new(act_name, None);
+                    let l_clone = live.clone();
+                    act.connect_activate(move |_, _| {
+                        *l_clone.align.borrow_mut() = target_align;
+                        apply_table_alignment(
+                            &l_clone.wrapper,
+                            &l_clone.grid,
+                            target_align,
+                            *l_clone.inner_width.borrow(),
+                        );
+                        notify_table_changed();
+                    });
+                    actions.add_action(&act);
+                }
 
                 let add_row_act = gtk4::gio::SimpleAction::new("add_row", None);
                 {
@@ -1892,6 +2021,61 @@ mod tests {
         assert!(
             editor_src.contains("buffer_adapter::table::clear_tables_in_selection(&buf_clip)"),
             "editor/mod.rs must call clear_tables_in_selection on BackSpace"
+        );
+    }
+
+    #[test]
+    fn table_alignment_menu_and_layout_invariants() {
+        let table_src = include_str!("table.rs");
+        let editor_src = include_str!("../ui/editor/mod.rs");
+
+        // Submenu must use i18n locale keys (no hardcoded labels)
+        for key in [
+            r#"tr("toolbar.align")"#,
+            r#"tr("toolbar.align_left")"#,
+            r#"tr("toolbar.align_center")"#,
+            r#"tr("toolbar.align_right")"#,
+            r#"tr("toolbar.align_justify")"#,
+        ] {
+            assert!(
+                table_src.contains(key),
+                "table.rs alignment submenu must use locale key {key}"
+            );
+        }
+
+        // Actions must be registered and wired
+        for act in ["tbl.align_left", "tbl.align_center", "tbl.align_right", "tbl.align_justify"] {
+            assert!(
+                table_src.contains(act),
+                "table.rs menu model must reference action {act}"
+            );
+        }
+
+        // Layout invariant: outer stays full-width while inner wraps grid + menu_btn
+        assert!(
+            table_src.contains("inner.append(&grid);")
+                && table_src.contains("inner.append(&menu_btn);")
+                && table_src.contains("outer.append(&inner);"),
+            "table.rs must wrap grid and menu_btn inside `inner` so the 3-dot button follows table alignment"
+        );
+        assert!(
+            table_src.contains("wrapper.set_width_request(width);")
+                && table_src.contains("let inner = wrapper.first_child();"),
+            "apply_table_alignment must keep wrapper full-width and align `inner`"
+        );
+
+        // Main buffer alignment must propagate to selected table anchors
+        assert!(
+            table_src.contains("pub fn apply_alignment_to_tables_in_selection("),
+            "table.rs must expose apply_alignment_to_tables_in_selection"
+        );
+        assert!(
+            editor_src.contains("buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);"),
+            "editor/mod.rs must call apply_alignment_to_tables_in_selection when aligning main buffer"
+        );
+        assert!(
+            editor_src.contains("buffer_adapter::table::active_buffer_or(&buf_al)"),
+            "editor/mod.rs sync_align_ui_slot must inspect active_buffer_or"
         );
     }
 }
