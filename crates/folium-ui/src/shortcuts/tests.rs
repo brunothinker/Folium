@@ -69,3 +69,32 @@ fn captured_minus_conflicts_with_default_zoom_out() {
         Some("zoom_out")
     );
 }
+
+#[test]
+fn scoped_conflict_allows_same_key_across_scopes() {
+    let entries = [
+        ("delete", "Delete", ShortcutScope::Vault),
+        ("editor_delete", "Backspace", ShortcutScope::Editor),
+        ("rename", "F2", ShortcutScope::Vault),
+    ];
+    // Same key in different scope -> allowed
+    assert_eq!(
+        find_shortcut_conflict_in_scope(&entries, "editor_delete", ShortcutScope::Editor, "Delete",),
+        None
+    );
+    // Same key in same scope -> conflict
+    assert_eq!(
+        find_shortcut_conflict_in_scope(&entries, "rename", ShortcutScope::Vault, "Delete",),
+        Some("delete")
+    );
+    // Same action keeping its own key -> allowed
+    assert_eq!(
+        find_shortcut_conflict_in_scope(
+            &entries,
+            "editor_delete",
+            ShortcutScope::Editor,
+            "Backspace",
+        ),
+        None
+    );
+}

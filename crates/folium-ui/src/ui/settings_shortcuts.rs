@@ -561,6 +561,10 @@ pub fn build_shortcuts_page(
         make_shortcut_row(i18n.t("settings.shortcut_undo"), Rc::clone(&sc_undo_val));
     let (row_redo, btn_redo) =
         make_shortcut_row(i18n.t("settings.shortcut_redo"), Rc::clone(&sc_redo_val));
+    let (row_editor_delete, btn_editor_delete) = make_shortcut_row(
+        i18n.t("settings.shortcut_editor_delete"),
+        Rc::clone(&sc_editor_delete_val),
+    );
 
     vault_group.add(&row_rename);
     vault_group.add(&row_delete);
@@ -571,6 +575,7 @@ pub fn build_shortcuts_page(
     edit_group.add(&row_find);
     edit_group.add(&row_undo);
     edit_group.add(&row_redo);
+    edit_group.add(&row_editor_delete);
 
     format_group.add(&row_bold);
     format_group.add(&row_italic);
@@ -759,6 +764,15 @@ pub fn build_shortcuts_page(
             &save_shortcuts_now,
         ),
         attach_row_reload(
+            &row_editor_delete,
+            &sc_editor_delete_val,
+            &btn_editor_delete,
+            &def_shortcuts.editor_delete,
+            reload_tip,
+            i18n.t("settings.shortcut_add"),
+            &save_shortcuts_now,
+        ),
+        attach_row_reload(
             &row_zoom_in,
             &sc_zoom_in_val,
             &btn_zoom_in,
@@ -829,6 +843,7 @@ pub fn build_shortcuts_page(
         let v_strike = Rc::clone(&sc_strike_val);
         let v_undo = Rc::clone(&sc_undo_val);
         let v_redo = Rc::clone(&sc_redo_val);
+        let v_editor_delete = Rc::clone(&sc_editor_delete_val);
         let br = btn_rename.clone();
         let bd = btn_delete.clone();
         let bs = btn_save.clone();
@@ -844,6 +859,7 @@ pub fn build_shortcuts_page(
         let bst = btn_strike.clone();
         let bun = btn_undo.clone();
         let bre = btn_redo.clone();
+        let bed = btn_editor_delete.clone();
 
         let page_ref = shortcuts_page.clone();
         reset_btn.connect_clicked(move |_| {
@@ -875,6 +891,7 @@ pub fn build_shortcuts_page(
             let v_strike = Rc::clone(&v_strike);
             let v_undo = Rc::clone(&v_undo);
             let v_redo = Rc::clone(&v_redo);
+            let v_editor_delete = Rc::clone(&v_editor_delete);
             let br = br.clone();
             let bd = bd.clone();
             let bs = bs.clone();
@@ -890,6 +907,7 @@ pub fn build_shortcuts_page(
             let bst = bst.clone();
             let bun = bun.clone();
             let bre = bre.clone();
+            let bed = bed.clone();
 
             let page_ref_inner = page_ref.clone();
             dlg.connect_response(None, move |_, resp| {
@@ -908,6 +926,7 @@ pub fn build_shortcuts_page(
                         (&v_strike, &bst, &def.strikethrough),
                         (&v_undo, &bun, &def.undo),
                         (&v_redo, &bre, &def.redo),
+                        (&v_editor_delete, &bed, &def.editor_delete),
                         (&v_zoom_in, &bzi, &def.zoom_in),
                         (&v_zoom_out, &bzo, &def.zoom_out),
                         (&v_zoom_reset, &bzr, &def.zoom_reset),

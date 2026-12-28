@@ -2,10 +2,32 @@ use crate::i18n;
 
 thread_local! {
     static TABLE_LANG: RefCell<String> = RefCell::new("en".to_string());
+    static TABLE_EDITOR_DELETE: RefCell<String> = RefCell::new("BackSpace".to_string());
 }
 
 pub fn set_language(lang: &str) {
     TABLE_LANG.with(|l| *l.borrow_mut() = lang.to_string());
+}
+
+fn to_gtk_accel(shortcut: &str) -> String {
+    let mut mods = String::new();
+    let mut key = String::new();
+    for part in shortcut.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_lowercase().as_str() {
+            "ctrl" | "control" => mods.push_str("<Control>"),
+            "alt" => mods.push_str("<Alt>"),
+            "shift" => mods.push_str("<Shift>"),
+            "backspace" | "bksp" => key = "BackSpace".to_string(),
+            "delete" | "del" => key = "Delete".to_string(),
+            other => key = other.to_string(),
+        }
+    }
+    format!("{mods}{key}")
+}
+
+pub fn set_editor_delete(shortcut: &str) {
+    let accel = to_gtk_accel(shortcut);
+    TABLE_EDITOR_DELETE.with(|d| *d.borrow_mut() = accel);
 }
 
 fn tr(key: &str) -> String {
@@ -1091,7 +1113,8 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 let del_sec = gtk4::gio::Menu::new();
                 let del_item =
                     gtk4::gio::MenuItem::new(Some(&tr("table.delete")), Some("tbl.delete"));
-                del_item.set_attribute_value("accel", Some(&"BackSpace".to_variant()));
+                let del_accel = TABLE_EDITOR_DELETE.with(|d| d.borrow().clone());
+                del_item.set_attribute_value("accel", Some(&del_accel.to_variant()));
                 del_sec.append_item(&del_item);
                 menu_model.append_section(None, &del_sec);
 
@@ -1324,6 +1347,22 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
         }
         if !iter.forward_char() {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn live_tables_is_never_removed_individually() {
+        let src = include_str!("table.rs");
+        for line in src.lines() {
+            if line.contains("LIVE_TABLES") {
+                assert!(
+                    !line.contains(".remove("),
+                    "LIVE_TABLES must not remove individual entries during cut/delete (breaks Ctrl+Z): {line}"
+                );
+            }
         }
     }
 }

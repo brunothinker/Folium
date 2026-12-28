@@ -99,3 +99,71 @@ fn atomic_save_creates_parents_and_leaves_no_tmp_file() {
     assert!(path.exists());
     assert!(!path.with_extension("tmp").exists());
 }
+
+#[test]
+fn default_shortcuts_have_no_duplicates_per_scope() {
+    use std::collections::HashSet;
+    let s = folium_core::ShortcutsConfig::default();
+
+    let vault = [
+        s.rename.to_lowercase(),
+        s.delete.to_lowercase(),
+        s.save_note.to_lowercase(),
+        s.new_note.to_lowercase(),
+        s.new_folder.to_lowercase(),
+    ];
+    let mut seen_vault = HashSet::new();
+    for key in &vault {
+        assert!(
+            seen_vault.insert(key),
+            "duplicate default vault shortcut: {key}"
+        );
+    }
+
+    let editor = [
+        s.editor_delete.to_lowercase(),
+        s.zoom_in.to_lowercase(),
+        s.zoom_out.to_lowercase(),
+        s.zoom_reset.to_lowercase(),
+        s.find_in_note.to_lowercase(),
+        s.bold.to_lowercase(),
+        s.italic.to_lowercase(),
+        s.underline.to_lowercase(),
+        s.strikethrough.to_lowercase(),
+        s.undo.to_lowercase(),
+        s.redo.to_lowercase(),
+    ];
+    let mut seen_editor = HashSet::new();
+    for key in &editor {
+        assert!(
+            seen_editor.insert(key),
+            "duplicate default editor shortcut: {key}"
+        );
+    }
+}
+
+#[test]
+fn legacy_config_without_editor_delete_defaults_to_backspace() {
+    let raw = r#"{
+        "shortcuts": {
+            "rename": "F2",
+            "delete": "Delete",
+            "save_note": "Ctrl+S",
+            "new_note": "Ctrl+N",
+            "new_folder": "Ctrl+Shift+N",
+            "zoom_in": "Ctrl+Plus",
+            "zoom_out": "Ctrl+Minus",
+            "zoom_reset": "Ctrl+0",
+            "find_in_note": "Ctrl+F",
+            "bold": "Ctrl+B",
+            "italic": "Ctrl+I",
+            "underline": "Ctrl+U",
+            "strikethrough": "Ctrl+Shift+X",
+            "undo": "Ctrl+Z",
+            "redo": "Ctrl+Y"
+        }
+    }"#;
+    let parsed: folium_core::AppConfig =
+        serde_json::from_str(raw).expect("legacy config without editor_delete must parse");
+    assert_eq!(parsed.shortcuts.editor_delete, "Backspace");
+}

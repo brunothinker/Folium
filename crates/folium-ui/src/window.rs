@@ -39,6 +39,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     };
     adw::StyleManager::default().set_color_scheme(adw_scheme);
     crate::buffer_adapter::table::set_language(&config.language);
+    crate::buffer_adapter::table::set_editor_delete(&config.shortcuts.editor_delete);
     let i18n = Rc::new(I18n::load(&config.language));
     let initial_vault = AppConfig::default_vault_path().and_then(|p| {
         let _ = std::fs::create_dir_all(&p);
