@@ -1591,6 +1591,8 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 let menu_pop = gtk4::PopoverMenu::from_model(Some(&menu_model));
                 menu_pop.set_autohide(true);
                 menu_pop.set_has_arrow(false);
+                menu_pop.set_cascade_popdown(false);
+                menu_pop.set_offset(0, 2);
                 menu_pop.add_css_class("folium-menu");
                 menu_pop.set_position(gtk4::PositionType::Bottom);
 
@@ -1602,6 +1604,22 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     .can_focus(false)
                     .popover(&menu_pop)
                     .build();
+
+                // Keep the popover transparent on the initial map frame so Wayland finishes
+                // anchoring it before it becomes visible (prevents flashing at (0, 0)).
+                {
+                    let pop_c = menu_pop.clone();
+                    menu_pop.connect_show(move |_| {
+                        pop_c.set_opacity(0.0);
+                        let pop_re = pop_c.clone();
+                        gtk4::glib::timeout_add_local_once(
+                            std::time::Duration::from_millis(25),
+                            move || {
+                                pop_re.set_opacity(1.0);
+                            },
+                        );
+                    });
+                }
 
                 // Prevent the ScrolledWindow from jumping when the popover opens/closes
                 let saved_scroll = Rc::new(std::cell::Cell::new(None::<f64>));
