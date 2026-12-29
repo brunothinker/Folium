@@ -265,7 +265,7 @@ Rules that must keep holding:
 - `populate_tree_level`: renders the tree, context menus (without red destructive styling on reversible trash actions), and drag-and-drop.
 - Cut (`cut_selected_items` / `move_items_into`), copy, paste, duplicate, undo, redo, and context-menu creation (`create_note_from_ctx` / `create_folder_from_ctx`) on folders, notes, and empty sidebar space (`install_empty_area_context_menu`).
 - Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed; re-checks `has_focus()` on idle before cancelling on focus-leave and syncs `open_notes` + `tabs_cb` on commit).
-- `show_note_info_dialog` (Properties dialog, also reachable via `Alt+Enter`) counts words/chars inside `Block::Table` cells.
+- `show_note_info_dialog` (Properties dialog, also reachable via `Alt+Enter`) counts words/chars inside `Block::Table` cells, closes on `Escape` (capture-phase key controller), tags its list `.folium-info-list`, and focuses the Close button on open.
 
 </details>
 
@@ -330,7 +330,7 @@ Rules that must keep holding:
 <details>
 <summary><code>src/ui/editor/css.rs</code>: visual styles</summary>
 
-- `install_editor_css`: page, sidebar (three densities), tabs, and standardized menus (`.folium-menu` and `.folium-page-view popover.menu`, min-width `210px`, no arrow).
+- `install_editor_css`: page, sidebar (three densities), tabs, standardized menus (`.folium-menu` and `.folium-page-view popover.menu`, min-width `210px`, no arrow), and `.folium-info-list label` (`caret-color: transparent;` so selectable Properties text remains copyable without a blinking caret).
 
 </details>
 
@@ -401,7 +401,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/ui/sidebar/tests.rs</code>: sidebar</summary>
 
-- Move, cut/move with undo/redo, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, sidebar `Ctrl+X`/`C`/`V`/`D` hover and inline-rename invariants, empty-area/context-menu invariants, and helpers.
+- Move, cut/move with undo/redo, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, sidebar `Ctrl+X`/`C`/`V`/`D` hover and inline-rename invariants, empty-area/context-menu invariants, Properties dialog `Escape`/caret invariants, and helpers.
 
 </details>
 

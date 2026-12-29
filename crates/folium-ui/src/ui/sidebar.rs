@@ -160,7 +160,7 @@ pub(crate) fn show_note_info_dialog(
 
     let list = gtk4::ListBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
-        .css_classes(["boxed-list"])
+        .css_classes(["boxed-list", "folium-info-list"])
         .margin_top(16)
         .margin_bottom(20)
         .margin_start(16)
@@ -191,6 +191,21 @@ pub(crate) fn show_note_info_dialog(
 
     let dlg_c = dlg.clone();
     close_btn.connect_clicked(move |_| dlg_c.close());
+
+    let key_ctrl = gtk4::EventControllerKey::builder()
+        .propagation_phase(gtk4::PropagationPhase::Capture)
+        .build();
+    let dlg_esc = dlg.clone();
+    key_ctrl.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk4::gdk::Key::Escape {
+            dlg_esc.close();
+            return gtk4::glib::Propagation::Stop;
+        }
+        gtk4::glib::Propagation::Proceed
+    });
+    dlg.add_controller(key_ctrl);
+
+    close_btn.grab_focus();
     dlg.present();
 }
 

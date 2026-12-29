@@ -455,6 +455,9 @@ pub fn install_editor_css() {
             background-color: transparent;
             opacity: 1.0;
         }
+        .folium-info-list label {
+            caret-color: transparent;
+        }
 ",
     );
     if let Some(display) = gtk4::gdk::Display::default() {

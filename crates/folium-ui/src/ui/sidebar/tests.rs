@@ -422,3 +422,23 @@ fn context_menus_cut_create_and_empty_area_invariants() {
         );
     }
 }
+
+#[test]
+fn note_info_dialog_closes_on_escape() {
+    let sidebar_src = include_str!("../sidebar.rs");
+    let css_src = include_str!("../editor/css.rs");
+    assert!(
+        sidebar_src.contains("if key == gtk4::gdk::Key::Escape {")
+            && sidebar_src.contains("dlg_esc.close();"),
+        "show_note_info_dialog must close on Escape"
+    );
+    assert!(
+        sidebar_src.contains("folium-info-list") && sidebar_src.contains("close_btn.grab_focus();"),
+        "show_note_info_dialog must tag .folium-info-list and focus Close on open"
+    );
+    assert!(
+        css_src.contains(".folium-info-list label")
+            && css_src.contains("caret-color: transparent;"),
+        "css.rs must hide the caret on selectable labels inside Properties"
+    );
+}
