@@ -225,7 +225,7 @@ pub fn init_tag_table(table: &TextTagTable) {
             .build(),
     );
     for level in 1..=8i32 {
-        let px = 144 + level * 27 + 18;
+        let px = 144 + level * 27;
         ensure(
             TextTag::builder()
                 .name(format!("list-tab:{level}"))
@@ -1428,10 +1428,20 @@ pub fn scale_list_tags(buffer: &TextBuffer, page_left_margin: i32, render_scale:
     let marker_offset = (12.0 * render_scale).round() as i32;
     for level in 1..=8i32 {
         if let Some(tag) = table.lookup(&format!("list-tab:{level}")) {
-            tag.set_left_margin(page_left_margin + level * step + marker_offset);
+            // Subtract marker_offset from left_margin so the bullet aligns exactly
+            // with plain-text tab stops (page_left_margin + level * step).
+            tag.set_left_margin(page_left_margin + level * step);
             tag.set_indent(-marker_offset);
         }
     }
+}
+
+/// Returns a `TabArray` matching the exact pixel step used by `list-tab:N`.
+pub fn build_list_tab_array(render_scale: f64) -> gtk4::pango::TabArray {
+    let step = (18.0 * render_scale).round() as i32;
+    let mut tabs = gtk4::pango::TabArray::new(1, true);
+    tabs.set_tab(0, gtk4::pango::TabAlign::Left, step);
+    tabs
 }
 
 fn is_list_line_text(line_text: &str) -> bool {

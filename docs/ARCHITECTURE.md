@@ -199,6 +199,8 @@ Rules that must keep holding:
 - `load_blocks_into_buffer` and `save_buffer_to_blocks`.
 - Styles are `TextTag`s with names such as `bold`, `size:18`, `fg:#rrggbb`, and `link:url`.
 - Lists are text prefixes (`• `, `1. `, `☐ `). Numbers only form a list when sequential from 1.
+- Indented list blocks use `list-tab:N` (`left_margin = page_left_margin + level * step`, hanging `indent = -marker_offset`) and `list-tab:hidden` to hide leading `\t` characters while preserving them on save/copy (`save_buffer_to_blocks`, `extract_selection_blocks`).
+- Exposes `indent_list_block`, `sync_list_tab_indent_on_line`, `scale_list_tags`, and `build_list_tab_array` so wrapped list lines and plain-text tab stops share the exact same scaled pixel step (`18.0 * render_scale`).
 - Alignment, autolinks, divider, table (`block:table`), and rich copy/paste.
 - Maintains `SHARED_RICH_CLIPBOARD` for copying/pasting rich blocks (including tables) between cells and the main editor.
 - Exposes `is_table_line` to distinguish table anchors from dividers.
@@ -298,6 +300,7 @@ Rules that must keep holding:
 - Custom context menu for the main `TextView` so displayed shortcuts always reflect `config.shortcuts` (including `editor_delete`, `undo`, and `redo`) instead of GTK's hardcoded labels.
 - Snapshot-based undo and redo (up to 100 entries).
 - Debounced autosave and unconditional save on window close.
+- Routes `Tab` / `Shift+Tab` inside contiguous list blocks to `buffer_adapter::indent_list_block`.
 - Wires `table::set_on_change` to `schedule_snapshot` (500ms debounce with `is_alphanumeric()` word-boundary guard) and `table::set_on_format_change` to the toolbar, clearing `format_override` when the cursor moves inside a cell.
 - Formatting buttons route through `table::toggle_tag_on_targets` and guard `grab_active_or_main_focus` with `!table::has_selected_cells()` to preserve multi-cell selection.
 - Toolbar alignment aligns text only (leaving table alignment to the table's 3-dot menu) and syncs UI state from `table::active_buffer_or`.
@@ -342,6 +345,7 @@ Rules that must keep holding:
 <summary><code>src/ui/editor/zoom.rs</code>: page zoom</summary>
 
 - 50% to 250%, via buttons, slider, or Ctrl+scroll.
+- Syncs list indentation (`buffer_adapter::scale_list_tags`) and `TextView` tab stops (`tv.set_tabs(&buffer_adapter::build_list_tab_array(render_scale))`) on zoom changes.
 
 </details>
 
@@ -376,7 +380,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/buffer_adapter/tests.rs</code>: editor and blocks</summary>
 
-- Style and block roundtrips (including table roundtrips without extra newlines), `is_table_line` vs divider distinction, lists, links, and copy/paste.
+- Style and block roundtrips (including table roundtrips without extra newlines), `is_table_line` vs divider distinction, list block indent/outdent and hidden tabs (`list-tab:N`, `list-tab:hidden`), `scale_list_tags` + save tab preservation, lists, links, and copy/paste.
 
 </details>
 

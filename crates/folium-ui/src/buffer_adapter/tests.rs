@@ -382,7 +382,7 @@ fn scale_list_tags_and_save_preserve_tabs() {
 
     scale_list_tags(&buf, 144, 1.5);
     let tab1 = table.lookup("list-tab:1").unwrap();
-    assert_eq!(tab1.left_margin(), 144 + 27 + 18);
+    assert_eq!(tab1.left_margin(), 144 + 27);
     assert_eq!(tab1.indent(), -18);
 
     buf.set_text("• item");

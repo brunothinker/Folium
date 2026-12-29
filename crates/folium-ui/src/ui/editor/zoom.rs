@@ -96,6 +96,7 @@ pub fn build_zoom_controls(
             zcss.load_from_data(&format!(".folium-page-view {{ font-size: {pt:.2}pt; }}"));
             buffer_adapter::scale_font_tags(&zbuf, font_scale);
             buffer_adapter::scale_list_tags(&zbuf, scaled_margin, render_scale);
+            tv.set_tabs(&buffer_adapter::build_list_tab_array(render_scale));
             let inner_width = (scaled_width - 2 * scaled_margin).max(1);
             buffer_adapter::sync_divider_widgets(&tv, inner_width);
 
