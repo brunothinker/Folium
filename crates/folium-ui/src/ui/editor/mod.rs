@@ -1560,6 +1560,14 @@ pub fn build_editor_view(
             let buf_list = buffer.clone();
             key_ctrl_list.connect_key_pressed(move |_, key, _, mods| {
                 let shift = mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK);
+                if matches!(key, gtk4::gdk::Key::Tab | gtk4::gdk::Key::ISO_Left_Tab)
+                    && buffer_adapter::indent_list_block(
+                        &buf_list,
+                        shift || key == gtk4::gdk::Key::ISO_Left_Tab,
+                    )
+                {
+                    return gtk4::glib::Propagation::Stop;
+                }
                 if !shift
                     && matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter)
                     && buffer_adapter::handle_list_enter(&buf_list)

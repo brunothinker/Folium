@@ -309,3 +309,93 @@ fn load_blocks_table_does_not_add_extra_newlines_across_roundtrips() {
         "Roundtrip must not append ghost lines"
     );
 }
+
+#[gtk4::test]
+fn list_block_indent_and_hidden_tabs_invariants() {
+    let buf = buffer("");
+    let table = buf.tag_table();
+
+    buf.set_text("Intro\n• item 1\n• item 2\n• item 3\nOutro");
+
+    // Cursor on the middle item of the list.
+    let iter = buf.iter_at_line(2).unwrap();
+    buf.place_cursor(&iter);
+
+    // Indent entire contiguous list block.
+    assert!(indent_list_block(&buf, false));
+    assert_eq!(
+        buf.text(&buf.start_iter(), &buf.end_iter(), true).as_str(),
+        "Intro\n\t• item 1\n\t• item 2\n\t• item 3\nOutro"
+    );
+
+    let l1_start = buf.iter_at_line(1).unwrap();
+    let hidden = table.lookup("list-tab:hidden").unwrap();
+    let tab1 = table.lookup("list-tab:1").unwrap();
+    assert!(l1_start.has_tag(&hidden));
+    assert!(l1_start.has_tag(&tab1));
+
+    // Non-list line must remain unaffected.
+    let intro_start = buf.iter_at_line(0).unwrap();
+    assert!(!intro_start.has_tag(&hidden));
+    assert!(!intro_start.has_tag(&tab1));
+
+    // Enter preserves hidden leading tabs on the new list item.
+    let mut end_l2 = buf.iter_at_line(2).unwrap();
+    end_l2.forward_to_line_end();
+    buf.place_cursor(&end_l2);
+    assert!(handle_list_enter(&buf));
+    assert_eq!(
+        buf.text(&buf.start_iter(), &buf.end_iter(), true).as_str(),
+        "Intro\n\t• item 1\n\t• item 2\n\t• \n\t• item 3\nOutro"
+    );
+    let new_item_start = buf.iter_at_line(3).unwrap();
+    assert!(new_item_start.has_tag(&hidden));
+    assert!(new_item_start.has_tag(&tab1));
+
+    // Enter on empty indented item removes tabs + prefix and clears tags.
+    assert!(handle_list_enter(&buf));
+    assert_eq!(
+        buf.text(&buf.start_iter(), &buf.end_iter(), true).as_str(),
+        "Intro\n\t• item 1\n\t• item 2\n\n\t• item 3\nOutro"
+    );
+    let cleared_start = buf.iter_at_line(3).unwrap();
+    assert!(!cleared_start.has_tag(&hidden));
+    assert!(!cleared_start.has_tag(&tab1));
+
+    // Outdent contiguous block back to level 0.
+    let iter_l1 = buf.iter_at_line(1).unwrap();
+    buf.place_cursor(&iter_l1);
+    assert!(indent_list_block(&buf, true));
+    assert_eq!(
+        buf.text(&buf.start_iter(), &buf.end_iter(), true).as_str(),
+        "Intro\n• item 1\n• item 2\n\n\t• item 3\nOutro"
+    );
+    let l1_after = buf.iter_at_line(1).unwrap();
+    assert!(!l1_after.has_tag(&hidden));
+    assert!(!l1_after.has_tag(&tab1));
+}
+
+#[gtk4::test]
+fn scale_list_tags_and_save_preserve_tabs() {
+    let buf = buffer("");
+    let table = buf.tag_table();
+
+    scale_list_tags(&buf, 144, 1.5);
+    let tab1 = table.lookup("list-tab:1").unwrap();
+    assert_eq!(tab1.left_margin(), 144 + 27 + 18);
+    assert_eq!(tab1.indent(), -18);
+
+    buf.set_text("• item");
+    buf.place_cursor(&buf.start_iter());
+    assert!(indent_list_block(&buf, false));
+
+    let blocks = save_buffer_to_blocks(&buf);
+    assert_eq!(blocks.len(), 1);
+    match &blocks[0] {
+        Block::Paragraph { spans, .. } => {
+            let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(text, "\t• item");
+        }
+        other => panic!("Expected Paragraph, got {other:?}"),
+    }
+}

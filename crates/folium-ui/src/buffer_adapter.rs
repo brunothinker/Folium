@@ -224,6 +224,22 @@ pub fn init_tag_table(table: &TextTagTable) {
             .justification(Justification::Fill)
             .build(),
     );
+    for level in 1..=8i32 {
+        let px = 144 + level * 27 + 18;
+        ensure(
+            TextTag::builder()
+                .name(format!("list-tab:{level}"))
+                .left_margin(px)
+                .indent(-18)
+                .build(),
+        );
+    }
+    ensure(
+        TextTag::builder()
+            .name("list-tab:hidden")
+            .invisible(true)
+            .build(),
+    );
     ensure(
         TextTag::builder()
             .name("block:quote")
@@ -1142,6 +1158,9 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
             Block::Image { .. } => {}
         }
     }
+    for line in 0..buffer.line_count() {
+        sync_list_tab_indent_on_line(buffer, line);
+    }
     IS_LOADING_BUFFER.with(|c| c.set(false));
 }
 
@@ -1307,7 +1326,7 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
             continue;
         }
         if block_tag == Some("block:code") {
-            let line_text = buffer.text(&cur, &line_end, false).to_string();
+            let line_text = buffer.text(&cur, &line_end, true).to_string();
             if let Some(Block::Code { code, .. }) = blocks.last_mut() {
                 code.push('\n');
                 code.push_str(&line_text);
@@ -1333,7 +1352,7 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
                 {
                     next = line_end;
                 }
-                let text = buffer.text(&cur, &next, false).to_string();
+                let text = buffer.text(&cur, &next, true).to_string();
                 if !text.is_empty() {
                     let mut seg = span_style_from_iter(&cur);
                     seg.text = text;
@@ -1402,6 +1421,121 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
     blocks
 }
 
+/// Scales `list-tab:N` left margins to match the current page margin and zoom scale.
+pub fn scale_list_tags(buffer: &TextBuffer, page_left_margin: i32, render_scale: f64) {
+    let table = buffer.tag_table();
+    let step = (18.0 * render_scale).round() as i32;
+    let marker_offset = (12.0 * render_scale).round() as i32;
+    for level in 1..=8i32 {
+        if let Some(tag) = table.lookup(&format!("list-tab:{level}")) {
+            tag.set_left_margin(page_left_margin + level * step + marker_offset);
+            tag.set_indent(-marker_offset);
+        }
+    }
+}
+
+fn is_list_line_text(line_text: &str) -> bool {
+    let leading_tabs = line_text.chars().take_while(|&c| c == '\t').count();
+    let body = &line_text[leading_tabs..];
+    body.starts_with("• ")
+        || body.starts_with("☐ ")
+        || body.starts_with("☑ ")
+        || strip_numbered_prefix(body).is_some()
+        || strip_alpha_prefix(body).is_some()
+}
+
+fn line_text_at(buffer: &TextBuffer, line: i32) -> Option<String> {
+    let line_start = buffer.iter_at_line(line)?;
+    let mut line_end = line_start;
+    if !line_end.ends_line() {
+        line_end.forward_to_line_end();
+    }
+    Some(buffer.text(&line_start, &line_end, true).to_string())
+}
+
+/// Returns `(first_line, last_line)` of the contiguous list block containing `line`.
+fn list_block_bounds(buffer: &TextBuffer, line: i32) -> Option<(i32, i32)> {
+    let text = line_text_at(buffer, line)?;
+    if !is_list_line_text(&text) {
+        return None;
+    }
+    let mut first = line;
+    while first > 0 {
+        match line_text_at(buffer, first - 1) {
+            Some(t) if is_list_line_text(&t) => first -= 1,
+            _ => break,
+        }
+    }
+    let last_possible = (buffer.line_count() - 1).max(0);
+    let mut last = line;
+    while last < last_possible {
+        match line_text_at(buffer, last + 1) {
+            Some(t) if is_list_line_text(&t) => last += 1,
+            _ => break,
+        }
+    }
+    Some((first, last))
+}
+
+/// Applies `list-tab:N` margin tags so wrapped list lines align with the item indent.
+pub fn sync_list_tab_indent_on_line(buffer: &TextBuffer, line: i32) {
+    let Some(line_start) = buffer.iter_at_line(line) else {
+        return;
+    };
+    let mut line_end = line_start;
+    if !line_end.ends_line() {
+        line_end.forward_to_line_end();
+    }
+    let table = buffer.tag_table();
+    for level in 1..=8i32 {
+        if let Some(tag) = table.lookup(&format!("list-tab:{level}")) {
+            buffer.remove_tag(&tag, &line_start, &line_end);
+        }
+    }
+    if let Some(hidden) = table.lookup("list-tab:hidden") {
+        buffer.remove_tag(&hidden, &line_start, &line_end);
+    }
+    let line_text = buffer.text(&line_start, &line_end, true).to_string();
+    let leading_tabs = line_text.chars().take_while(|&c| c == '\t').count();
+    if leading_tabs == 0 || !is_list_line_text(&line_text) {
+        return;
+    }
+    let level = leading_tabs.min(8);
+    if let Some(tag) = table.lookup(&format!("list-tab:{level}")) {
+        buffer.apply_tag(&tag, &line_start, &line_end);
+    }
+    if let Some(hidden) = table.lookup("list-tab:hidden") {
+        let mut tabs_end = line_start;
+        tabs_end.forward_chars(leading_tabs as i32);
+        buffer.apply_tag(&hidden, &line_start, &tabs_end);
+    }
+}
+
+/// Indents or outdents the entire contiguous list block containing the cursor.
+pub fn indent_list_block(buffer: &TextBuffer, outdent: bool) -> bool {
+    let cursor = buffer.iter_at_offset(buffer.cursor_position());
+    let Some((first, last)) = list_block_bounds(buffer, cursor.line()) else {
+        return false;
+    };
+    buffer.begin_user_action();
+    for line in first..=last {
+        let Some(mut line_start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        if outdent {
+            let mut next = line_start;
+            if next.forward_char() && buffer.text(&line_start, &next, true) == "\t" {
+                buffer.delete(&mut line_start, &mut next);
+            }
+        } else {
+            buffer.insert(&mut line_start, "\t");
+        }
+        sync_list_tab_indent_on_line(buffer, line);
+    }
+    buffer.end_user_action();
+    true
+}
+
 /// Handles Enter inside list items:
 /// - Empty item: strips the prefix and exits the list.
 /// - Non-empty item: inserts a newline with the next sequential prefix.
@@ -1417,29 +1551,36 @@ pub fn handle_list_enter(buffer: &TextBuffer) -> bool {
     if !line_end.ends_line() {
         line_end.forward_to_line_end();
     }
-    let line_text = buffer.text(&line_start, &line_end, false).to_string();
+    let line_text = buffer.text(&line_start, &line_end, true).to_string();
 
-    let next_prefix: Option<(usize, String)> = if line_text.starts_with("• ") {
+    let leading_tabs = line_text.chars().take_while(|&c| c == '\t').count();
+    let indent = "\t".repeat(leading_tabs);
+    let body = &line_text[indent.len()..];
+
+    let next_prefix: Option<(usize, String)> = if body.starts_with("• ") {
         Some(("• ".chars().count(), "• ".to_string()))
-    } else if line_text.starts_with("☐ ") || line_text.starts_with("☑ ") {
+    } else if body.starts_with("☐ ") || body.starts_with("☑ ") {
         Some((2, "☐ ".to_string()))
-    } else if let Some(dot_pos) = line_text.find(". ") {
-        let head = &line_text[..dot_pos];
+    } else if let Some((head, _)) = body.split_once(". ") {
+        let marker_chars = head.chars().count() + 2;
         if !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()) {
             let n: usize = head.parse().unwrap_or(1);
-            Some((dot_pos + 2, format!("{}. ", n + 1)))
+            Some((marker_chars, format!("{}. ", n + 1)))
         } else if !head.is_empty()
             && head.len() <= 2
             && head.bytes().all(|b| b.is_ascii_lowercase())
         {
             let idx = alpha_to_index(head, false).unwrap_or(1);
-            Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, false))))
+            Some((
+                marker_chars,
+                format!("{}. ", index_to_alpha(idx + 1, false)),
+            ))
         } else if !head.is_empty()
             && head.len() <= 2
             && head.bytes().all(|b| b.is_ascii_uppercase())
         {
             let idx = alpha_to_index(head, true).unwrap_or(1);
-            Some((dot_pos + 2, format!("{}. ", index_to_alpha(idx + 1, true))))
+            Some((marker_chars, format!("{}. ", index_to_alpha(idx + 1, true))))
         } else {
             None
         }
@@ -1447,27 +1588,28 @@ pub fn handle_list_enter(buffer: &TextBuffer) -> bool {
         None
     };
 
-    let Some((prefix_chars, next)) = next_prefix else {
+    let Some((marker_chars, next)) = next_prefix else {
         return false;
     };
 
+    let prefix_chars = leading_tabs + marker_chars;
     let after_prefix = line_text.chars().skip(prefix_chars).collect::<String>();
     if after_prefix.trim().is_empty() {
-        // Empty list item: remove prefix and exit the list.
         let mut del_end = line_start;
         del_end.forward_chars(prefix_chars as i32);
         buffer.begin_user_action();
         buffer.delete(&mut line_start, &mut del_end);
         buffer.end_user_action();
+        sync_list_tab_indent_on_line(buffer, line);
         return true;
     }
 
-    // Insert newline + next sequential prefix at cursor.
     let mut ins = cursor;
-    let insert_text = format!("\n{next}");
+    let insert_text = format!("\n{indent}{next}");
     buffer.begin_user_action();
     buffer.insert(&mut ins, &insert_text);
     buffer.end_user_action();
+    sync_list_tab_indent_on_line(buffer, line + 1);
     true
 }
 
@@ -1523,7 +1665,7 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
             if !next.forward_to_tag_toggle(None::<&TextTag>) || next.offset() > seg_end.offset() {
                 next = seg_end;
             }
-            let text = buffer.text(&cur, &next, false).to_string();
+            let text = buffer.text(&cur, &next, true).to_string();
             if !text.is_empty() {
                 let mut seg = span_style_from_iter(&cur);
                 seg.text = text;
