@@ -225,7 +225,7 @@ Rules that must keep holding:
 - **Scroll**: focus transitions (`focus_cell_at`, `wire_cell_nav`) use `preserve_scroll_value` / `restore_scroll_value` alongside `vp.set_scroll_to_focus(false)` on the editor's `Viewport` to prevent jumping to the top.
 - **Table alignment & menu positioning**: `outer` stays full-width (`width_request(width)`, `hexpand(true)`) because GTK `TextChildAnchor` ignores child `halign`; an `inner` `GtkBox` wraps `[grid, menu_btn]` and receives `halign`/`hexpand` so the 3-dot button follows the table across Left/Center/Right/Justify. Table alignment is controlled exclusively by the 3-dot menu (decoupled from the toolbar alignment button). `bind_auto_width` and `make_cell_view` keep cell `TextView` justification synced with `align:*` tags.
 - **Active buffer**: `active_buffer_or` exposes the active cell `TextBuffer` for external controls.
-- **Frame-synced fit & reveal**: cells are pre-fit before `add_child_at_anchor`, then `schedule_table_fit_and_reveal` keeps `outer` at `opacity(0.0)`, fits cell widths and forces a `GtkTextView` relayout (`pixels_below_lines` toggle + `queue_resize()`) on frame 2, calls `reset_cursor_blink()` + `queue_draw()` on frame 3, and reveals `opacity(1.0)` on frame 4.
+- **Frame-synced fit & reveal**: cells are pre-fit before `add_child_at_anchor` (with an immediate `pixels_below_lines` invalidation right after), then `schedule_table_fit_and_reveal` tracks active relayouts via `RELAYOUT_PENDING` / `is_relayouting()`, keeps `outer` at `opacity(0.0)`, fits cell widths on frame 2, invalidates line heights (`pixels_below_lines` toggle + `queue_resize()`) on frame 3, and decrements `RELAYOUT_PENDING`, resets cursor blink, redraws, and reveals `opacity(1.0)` on frame 4.
 
 </details>
 
@@ -314,7 +314,7 @@ Rules that must keep holding:
 <summary><code>src/ui/editor/caret.rs</code>: custom-drawn caret</summary>
 
 - Tracks font size and zoom, blinks, and keeps the active line visible.
-- Draws and handles navigation only when `tv.is_focus()` is true; moves left/right via `backward_char()` / `forward_char()`.
+- Draws and handles navigation only when `tv.is_focus()` is true and skips drawing while `buffer_adapter::table::is_relayouting()` is true (preventing caret flashes during table relayout frames); moves left/right via `backward_char()` / `forward_char()`.
 - Fixed white color.
 
 </details>
@@ -387,7 +387,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/buffer_adapter/table.rs (tests module)</code>: interactive table invariants</summary>
 
-- `LIVE_TABLES` retention, typing/paste guards, `fit_cell_width` A4 clamping & overflow wrapping, multi-cell formatting ignoring empty cells and preserving selection, color routing via `target_buffers_or`, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, `BackSpace` text/table-line clearing, and table alignment menu/layout invariants.
+- `LIVE_TABLES` retention, typing/paste guards, `fit_cell_width` A4 clamping & overflow wrapping, multi-cell formatting ignoring empty cells and preserving selection, color routing via `target_buffers_or`, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, `BackSpace` text/table-line clearing, caret relayout frame/guard invariants, and table alignment menu/layout invariants.
 
 </details>
 

@@ -1231,9 +1231,19 @@ fn schedule_fit_width(tv: &TextView) {
     });
 }
 
+thread_local! {
+    static RELAYOUT_PENDING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Returns `true` while one or more tables are settling their initial layout frames.
+pub fn is_relayouting() -> bool {
+    RELAYOUT_PENDING.with(|c| c.get() > 0)
+}
+
 /// Coordinates initial table sizing, main TextView relayout, and visibility reveal
 /// in a single FrameClock callback so the table and caret settle without racing.
 fn schedule_table_fit_and_reveal(outer: &GtkBox, grid: &Grid, main_tv: &TextView) {
+    RELAYOUT_PENDING.with(|c| c.set(c.get() + 1));
     outer.set_opacity(0.0);
     let frames = std::cell::Cell::new(0);
     let grid_c = grid.clone();
@@ -1252,19 +1262,20 @@ fn schedule_table_fit_and_reveal(outer: &GtkBox, grid: &Grid, main_tv: &TextView
                     fit_cell_width(&cell_tv);
                 }
             }
-            // Force GtkTextView to invalidate cached line heights below the table anchor
-            // unconditionally (same invariant as commit 40fef32).
+            return gtk4::glib::ControlFlow::Continue;
+        }
+        if f == 3 {
+            // Run the line-height invalidation one frame AFTER fit_cell_width so GtkTextView
+            // sees the final table height when recalculating caret Y below the anchor.
             let p = tv_relayout.pixels_below_lines();
             tv_relayout.set_pixels_below_lines(p + 1);
             tv_relayout.set_pixels_below_lines(p);
             tv_relayout.queue_resize();
             return gtk4::glib::ControlFlow::Continue;
         }
-        if f == 3 {
-            tv_relayout.reset_cursor_blink();
-            tv_relayout.queue_draw();
-            return gtk4::glib::ControlFlow::Continue;
-        }
+        RELAYOUT_PENDING.with(|c| c.set(c.get().saturating_sub(1)));
+        tv_relayout.reset_cursor_blink();
+        tv_relayout.queue_draw();
         w.set_opacity(1.0);
         gtk4::glib::ControlFlow::Break
     });
@@ -1967,6 +1978,10 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     }
                 }
                 text_view.add_child_at_anchor(&outer, &anchor);
+                let p = text_view.pixels_below_lines();
+                text_view.set_pixels_below_lines(p + 1);
+                text_view.set_pixels_below_lines(p);
+                text_view.queue_resize();
                 schedule_table_fit_and_reveal(&outer, &grid, text_view);
             } else if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
                 *live.inner_width.borrow_mut() = inner_width;
@@ -2305,6 +2320,52 @@ mod tests {
         assert!(
             editor_src.contains("buffer_adapter::table::active_buffer_or(&buf_al)"),
             "editor/mod.rs sync_align_ui_slot must inspect active_buffer_or"
+        );
+    }
+
+    #[test]
+    fn caret_relayout_frames_and_guard_invariants() {
+        let table_src = include_str!("table.rs");
+        let caret_src = include_str!("../ui/editor/caret.rs");
+
+        // RELAYOUT_PENDING / is_relayouting guard
+        assert!(
+            table_src.contains("pub fn is_relayouting() -> bool")
+                && table_src.contains("RELAYOUT_PENDING.with(|c| c.set(c.get() + 1));")
+                && table_src
+                    .contains("RELAYOUT_PENDING.with(|c| c.set(c.get().saturating_sub(1)));"),
+            "table.rs must expose is_relayouting() and balance RELAYOUT_PENDING"
+        );
+
+        // fit_cell_width must happen in frame 2, and pixels_below_lines invalidation in frame 3
+        let sched_fn = table_src
+            .split("fn schedule_table_fit_and_reveal(")
+            .nth(1)
+            .and_then(|s| s.split("fn bind_auto_width(").next())
+            .expect("table.rs must define schedule_table_fit_and_reveal");
+        let fit_pos = sched_fn.find("fit_cell_width(&cell_tv);").unwrap();
+        let f3_pos = sched_fn.find("if f == 3 {").unwrap();
+        let pbl_pos = sched_fn
+            .find("tv_relayout.set_pixels_below_lines(p + 1);")
+            .unwrap();
+        assert!(
+            fit_pos < f3_pos && f3_pos < pbl_pos,
+            "pixels_below_lines invalidation must run in frame 3, after fit_cell_width in frame 2"
+        );
+
+        // Immediate invalidation right after add_child_at_anchor
+        assert!(
+            table_src.contains(
+                "text_view.add_child_at_anchor(&outer, &anchor);
+                let p = text_view.pixels_below_lines();"
+            ),
+            "sync_table_widgets must invalidate line heights immediately after add_child_at_anchor"
+        );
+
+        // Custom caret must skip drawing while a table is relayouting
+        assert!(
+            caret_src.contains("buffer_adapter::table::is_relayouting()"),
+            "caret.rs must suppress drawing while table::is_relayouting() is true"
         );
     }
 }

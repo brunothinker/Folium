@@ -78,7 +78,7 @@ pub fn install_custom_caret(
         let zp = Rc::clone(zoom_pct);
         let vis = Rc::clone(&visible);
         area.set_draw_func(move |_, cr, _w, _h| {
-            if !tv.is_focus() || !*vis.borrow() {
+            if !tv.is_focus() || !*vis.borrow() || buffer_adapter::table::is_relayouting() {
                 return;
             }
             // Hide the custom caret on divider lines (they are non-editable and fixed size).
