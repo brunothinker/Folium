@@ -293,3 +293,29 @@ fn inline_rename_and_tabs_sync_invariants() {
         "window.rs must wire Enter commit on editor_title_entry"
     );
 }
+
+#[test]
+fn sidebar_shortcuts_hover_and_inline_rename_invariants() {
+    let window_src = include_str!("../../window.rs");
+
+    assert!(
+        window_src.contains("cur = w.parent();"),
+        "window.rs must walk widget parents to detect .folium-inline-rename on gtk4::Entry inner Text"
+    );
+    assert!(
+        window_src.contains(
+            "if (!in_text_input || pointer_in_sidebar)
+                && !focused_is_inline_rename
+                && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)"
+        ),
+        "window.rs must gate Ctrl+C/V/D on pointer_in_sidebar and exclude inline rename"
+    );
+    assert!(
+        window_src.contains("let select_hover_or_selection = || {"),
+        "window.rs must resolve hovered_item or existing selection for Ctrl+C/D"
+    );
+    assert!(
+        window_src.contains("let target = match st.hovered_item.as_ref() {"),
+        "window.rs must resolve hovered_item as paste target for Ctrl+V"
+    );
+}

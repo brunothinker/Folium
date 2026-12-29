@@ -176,6 +176,7 @@ Rules that must keep holding:
 - Wires `Alt+Enter` to open the note Properties dialog (`show_note_info_dialog`).
 - Wires `editor.title_entry` for inline rename parity (`Enter` commits, updates `open_notes`, calls `tabs_cb`, and returns focus to the editor `TextView`; `Esc` and focus-leave revert).
 - Defers `F2` inline rename via `idle_add_local_once` (matching context-menu rename timing) and ignores duplicate `F2` presses while `.folium-inline-rename` is focused.
+- Gates sidebar `Ctrl+C`/`Ctrl+V`/`Ctrl+D` on `(!in_text_input || pointer_in_sidebar)` and walks widget parents to detect `.folium-inline-rename` (so GTK4's inner `Text` keeps text copy/paste working during rename); resolves `hovered_item` or existing selection as target for copy/duplicate and paste.
 - Syncs `table::set_language` and `table::set_editor_delete` on startup and on language change.
 - Always opens the default vault; `vault_path` in config is currently unused.
 - The welcome screen exists, though its buttons are not wired yet.
@@ -395,7 +396,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/ui/sidebar/tests.rs</code>: sidebar</summary>
 
-- Move, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, and helpers.
+- Move, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, sidebar `Ctrl+C`/`V`/`D` hover and inline-rename invariants, and helpers.
 
 </details>
 
