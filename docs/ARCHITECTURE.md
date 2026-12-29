@@ -173,7 +173,7 @@ Rules that must keep holding:
 
 - Builds views, open-note tabs (falling back to `welcome` when closing or deleting the last tab), search, and sorting.
 - Defines `save_active`, note/folder creation, and global shortcuts.
-- Wires `Alt+Enter` to open the note Properties dialog (`show_note_info_dialog`).
+- Wires `Alt+Enter` to open the Properties dialog for the hovered/selected folder (`show_folder_info_dialog`) or note (`show_note_info_dialog`).
 - Wires `editor.title_entry` for inline rename parity (`Enter` commits, updates `open_notes`, calls `tabs_cb`, and returns focus to the editor `TextView`; `Esc` and focus-leave revert).
 - Defers `F2` inline rename via `idle_add_local_once` (matching context-menu rename timing) and ignores duplicate `F2` presses while `.folium-inline-rename` is focused.
 - Gates sidebar `Ctrl+X`/`Ctrl+C`/`Ctrl+V`/`Ctrl+D` on `(!in_text_input || pointer_in_sidebar)` and walks widget parents to detect `.folium-inline-rename` (so GTK4's inner `Text` keeps text copy/paste working during rename); resolves `hovered_item` or existing selection as target for cut/copy/duplicate and paste, moving items when `clipboard_is_cut` is set.
@@ -265,7 +265,7 @@ Rules that must keep holding:
 - `populate_tree_level`: renders the tree, context menus (without red destructive styling on reversible trash actions), and drag-and-drop.
 - Cut (`cut_selected_items` / `move_items_into`), copy, paste, duplicate, undo, redo, and context-menu creation (`create_note_from_ctx` / `create_folder_from_ctx`) on folders, notes, and empty sidebar space (`install_empty_area_context_menu`).
 - Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed; re-checks `has_focus()` on idle before cancelling on focus-leave and syncs `open_notes` + `tabs_cb` on commit).
-- `show_note_info_dialog` (Properties dialog, also reachable via `Alt+Enter`) counts words/chars inside `Block::Table` cells, closes on `Escape` (capture-phase key controller), tags its list `.folium-info-list`, and focuses the Close button on open.
+- `show_note_info_dialog` and `show_folder_info_dialog` (Properties dialogs, also reachable via `Alt+Enter` and folder/note context menus) count words/chars (including `Block::Table` cells; folders aggregate recursively via `compute_folder_stats` across subfolders, notes, disk bytes, words, and chars), close on `Escape` (capture-phase key controller), tag their list `.folium-info-list`, and focus the Close button on open.
 
 </details>
 
@@ -401,7 +401,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/ui/sidebar/tests.rs</code>: sidebar</summary>
 
-- Move, cut/move with undo/redo, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, sidebar `Ctrl+X`/`C`/`V`/`D` hover and inline-rename invariants, empty-area/context-menu invariants, Properties dialog `Escape`/caret invariants, and helpers.
+- Move, cut/move with undo/redo, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, sidebar `Ctrl+X`/`C`/`V`/`D` hover and inline-rename invariants, empty-area/context-menu invariants, Properties dialog `Escape`/caret invariants, recursive folder stats (`folder_stats_count_recursively`), and helpers.
 
 </details>
 

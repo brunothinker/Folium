@@ -1471,27 +1471,59 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 && !mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
                 && matches!(key, gtk4::gdk::Key::Return | gtk4::gdk::Key::KP_Enter);
             if is_properties_key {
-                let target_note = {
+                enum PropTarget {
+                    Folder(folium_core::Folder, Vec<folium_core::Folder>),
+                    Note(folium_core::Note, Vec<folium_core::Folder>),
+                }
+                let target = {
                     let st = state_k.borrow();
-                    let note_id = match st.hovered_item.as_ref() {
-                        Some((true, id)) => Some(id.clone()),
-                        _ => st
+                    let folder_id = match st.hovered_item.as_ref() {
+                        Some((false, id)) => Some(id.clone()),
+                        Some((true, _)) => None,
+                        None => st
                             .selected_items
                             .iter()
-                            .find_map(|raw| raw.strip_prefix("note:").map(str::to_string))
-                            .or_else(|| st.active_note.as_ref().map(|n| n.id.clone())),
+                            .find_map(|raw| raw.strip_prefix("folder:").map(str::to_string)),
                     };
-                    if let (Some(id), Some(vault)) = (note_id, st.vault.as_ref()) {
-                        let note = vault.load_note(&id).ok();
+                    if let (Some(fid), Some(vault)) = (folder_id, st.vault.as_ref()) {
                         let folders = vault.load_folders().unwrap_or_default();
-                        note.map(|n| (n, folders))
+                        folders
+                            .iter()
+                            .find(|f| f.id == fid)
+                            .cloned()
+                            .map(|f| PropTarget::Folder(f, folders))
                     } else {
-                        None
+                        let note_id = match st.hovered_item.as_ref() {
+                            Some((true, id)) => Some(id.clone()),
+                            _ => st
+                                .selected_items
+                                .iter()
+                                .find_map(|raw| raw.strip_prefix("note:").map(str::to_string))
+                                .or_else(|| st.active_note.as_ref().map(|n| n.id.clone())),
+                        };
+                        if let (Some(id), Some(vault)) = (note_id, st.vault.as_ref()) {
+                            let note = vault.load_note(&id).ok();
+                            let folders = vault.load_folders().unwrap_or_default();
+                            note.map(|n| PropTarget::Note(n, folders))
+                        } else {
+                            None
+                        }
                     }
                 };
-                if let Some((note, folders)) = target_note {
-                    crate::ui::sidebar::show_note_info_dialog(&window_k, &note, &folders, &state_k);
-                    return gtk4::glib::Propagation::Stop;
+                match target {
+                    Some(PropTarget::Folder(folder, folders)) => {
+                        crate::ui::sidebar::show_folder_info_dialog(
+                            &window_k, &folder, &folders, &state_k,
+                        );
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    Some(PropTarget::Note(note, folders)) => {
+                        crate::ui::sidebar::show_note_info_dialog(
+                            &window_k, &note, &folders, &state_k,
+                        );
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    None => {}
                 }
             }
 

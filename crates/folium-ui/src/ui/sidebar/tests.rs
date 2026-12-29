@@ -442,3 +442,39 @@ fn note_info_dialog_closes_on_escape() {
         "css.rs must hide the caret on selectable labels inside Properties"
     );
 }
+
+#[test]
+fn folder_stats_count_recursively() {
+    let f = Fixture::new();
+    let root = f.folder("Root", None);
+    let sub = f.folder("Sub", Some(&root.id));
+    let mut n1 = f.note("One");
+    n1.folder_id = Some(root.id.clone());
+    n1.blocks = vec![folium_core::Block::Paragraph {
+        align: folium_core::TextAlign::Left,
+        spans: vec![folium_core::Span {
+            text: "hello world".to_string(),
+            ..Default::default()
+        }],
+    }];
+    f.vault.save_note(&n1).unwrap();
+
+    let mut n2 = f.note("Two");
+    n2.folder_id = Some(sub.id.clone());
+    n2.blocks = vec![folium_core::Block::Paragraph {
+        align: folium_core::TextAlign::Left,
+        spans: vec![folium_core::Span {
+            text: "abc".to_string(),
+            ..Default::default()
+        }],
+    }];
+    f.vault.save_note(&n2).unwrap();
+
+    let folders = f.vault.load_folders().unwrap();
+    let stats = compute_folder_stats(&f.vault, &folders, &root.id);
+    assert_eq!(stats.subfolders, 1);
+    assert_eq!(stats.notes, 2);
+    assert!(stats.size_bytes > 0);
+    assert_eq!(stats.words, 3);
+    assert_eq!(stats.chars, 14);
+}
