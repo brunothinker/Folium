@@ -150,41 +150,40 @@ pub fn clear_cell_range_selection() {
     ACTIVE_CELL_VIEW.with(|v| *v.borrow_mut() = None);
 }
 
-/// Toggles an inline formatting tag across all multi-selected cells (whole cell text),
-/// or falls back to `toggle_inline_tag_state` on the active cell / main buffer.
+/// Toggles an inline formatting tag across all multi-selected cells or tables selected in `main`
+/// (whole cell text), or falls back to `toggle_inline_tag_state` on the active cell / main buffer.
 pub fn toggle_tag_on_targets(main: &TextBuffer, tag_name: &str, cur_active: bool) -> bool {
-    if let Some(live) = ACTIVE_TABLE.with(|t| t.borrow().clone()) {
-        let selected = live.selected_cells.borrow().clone();
-        if !selected.is_empty() {
-            let cells = live.cells.borrow();
-            let mut buffers = Vec::new();
-            for (r, c) in selected {
-                if let Some(b) = cells.get(r).and_then(|row| row.get(c)) {
-                    buffers.push(b.clone());
+    let targets = target_buffers_or(main);
+    let whole_mode = targets.iter().any(|(_, whole)| *whole);
+    if whole_mode {
+        // Only inspect non-empty cells so blank cells don't force `any_missing` to stay true forever.
+        let non_empty: Vec<&TextBuffer> = targets
+            .iter()
+            .map(|(b, _)| b)
+            .filter(|b| b.char_count() > 0)
+            .collect();
+        let any_missing = if non_empty.is_empty() {
+            false
+        } else {
+            non_empty.iter().any(|b| {
+                let s = b.start_iter();
+                !s.tags()
+                    .iter()
+                    .any(|t| t.name().as_deref() == Some(tag_name))
+            })
+        };
+        for b in non_empty {
+            let s = b.start_iter();
+            let e = b.end_iter();
+            if let Some(tag) = b.tag_table().lookup(tag_name) {
+                if any_missing {
+                    b.apply_tag(&tag, &s, &e);
+                } else {
+                    b.remove_tag(&tag, &s, &e);
                 }
-            }
-            if !buffers.is_empty() {
-                // If any selected cell lacks the tag at the start, apply it to all; otherwise remove it.
-                let any_missing = buffers.iter().any(|b| {
-                    let s = b.start_iter();
-                    !s.tags()
-                        .iter()
-                        .any(|t| t.name().as_deref() == Some(tag_name))
-                });
-                for b in &buffers {
-                    let s = b.start_iter();
-                    let e = b.end_iter();
-                    if let Some(tag) = b.tag_table().lookup(tag_name) {
-                        if any_missing {
-                            b.apply_tag(&tag, &s, &e);
-                        } else {
-                            b.remove_tag(&tag, &s, &e);
-                        }
-                    }
-                }
-                return any_missing;
             }
         }
+        return any_missing;
     }
     let target = active_or_main_buffer(main);
     super::toggle_inline_tag_state(&target, tag_name, cur_active)
@@ -216,9 +215,79 @@ pub fn active_or_main_buffer(main: &TextBuffer) -> TextBuffer {
     ACTIVE_CELL_BUFFER.with(|c| c.borrow().clone().unwrap_or_else(|| main.clone()))
 }
 
-/// Returns focus to the active table cell if one was focused, otherwise to `main_tv`.
+/// Returns `true` when the active table currently has one or more cells multi-selected.
+pub fn has_selected_cells() -> bool {
+    ACTIVE_TABLE.with(|t| {
+        t.borrow()
+            .as_ref()
+            .is_some_and(|live| !live.selected_cells.borrow().is_empty())
+    })
+}
+
 pub fn active_buffer_or(main: &TextBuffer) -> TextBuffer {
     ACTIVE_CELL_BUFFER.with(|c| c.borrow().clone().unwrap_or_else(|| main.clone()))
+}
+
+/// Returns all target buffers for formatting actions as `(buffer, apply_to_whole_buffer)`:
+/// 1. If cells are multi-selected (`selected_cells`), returns those cells (`true`).
+/// 2. If one or more `block:table` anchors are inside the main buffer's selection, returns all cells of those tables (`true`).
+/// 3. Otherwise returns `[(active_buffer_or(main), false)]`.
+pub fn target_buffers_or(main: &TextBuffer) -> Vec<(TextBuffer, bool)> {
+    // 1. Multi-cell selection in the active table
+    let multi: Vec<TextBuffer> = ACTIVE_TABLE.with(|t| {
+        let Some(live) = t.borrow().clone() else {
+            return Vec::new();
+        };
+        let sel = live.selected_cells.borrow();
+        if sel.is_empty() {
+            return Vec::new();
+        }
+        let cells = live.cells.borrow();
+        let mut out = Vec::with_capacity(sel.len());
+        for &(r, c) in sel.iter() {
+            if let Some(buf) = cells.get(r).and_then(|row| row.get(c)) {
+                out.push(buf.clone());
+            }
+        }
+        out
+    });
+    if !multi.is_empty() {
+        return multi.into_iter().map(|b| (b, true)).collect();
+    }
+
+    // 2. Whole table(s) selected in the main buffer
+    if let Some((s, e)) = main.selection_bounds() {
+        let mut out = Vec::new();
+        for line in s.line()..=e.line() {
+            let Some(mut iter) = main.iter_at_line(line) else {
+                continue;
+            };
+            loop {
+                if let Some(anchor) = iter.child_anchor()
+                    && is_table_anchor(&iter, main)
+                {
+                    let key = anchor_key(&anchor);
+                    if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
+                        let cells = live.cells.borrow();
+                        for row in cells.iter() {
+                            for buf in row.iter() {
+                                out.push((buf.clone(), true));
+                            }
+                        }
+                    }
+                }
+                if iter.ends_line() || !iter.forward_char() {
+                    break;
+                }
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+
+    // 3. Single active cell or main buffer
+    vec![(active_buffer_or(main), false)]
 }
 
 pub fn grab_active_or_main_focus(main_tv: &TextView) {
@@ -817,46 +886,6 @@ pub fn clear_selected_cells() -> bool {
     }
     notify_table_changed();
     true
-}
-
-/// Applies horizontal alignment to every table anchored within the main buffer's selection (or current line).
-pub fn apply_alignment_to_tables_in_selection(main: &TextBuffer, align: TextAlign) -> bool {
-    let (start_line, end_line) = if let Some((s, e)) = main.selection_bounds() {
-        (s.line(), e.line())
-    } else {
-        let cur = main.iter_at_offset(main.cursor_position()).line();
-        (cur, cur)
-    };
-    let mut updated = false;
-    for line in start_line..=end_line {
-        let Some(mut iter) = main.iter_at_line(line) else {
-            continue;
-        };
-        loop {
-            if let Some(anchor) = iter.child_anchor()
-                && is_table_anchor(&iter, main)
-            {
-                let key = anchor_key(&anchor);
-                if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
-                    *live.align.borrow_mut() = align;
-                    apply_table_alignment(
-                        &live.wrapper,
-                        &live.grid,
-                        align,
-                        *live.inner_width.borrow(),
-                    );
-                    updated = true;
-                }
-            }
-            if iter.ends_line() || !iter.forward_char() {
-                break;
-            }
-        }
-    }
-    if updated {
-        notify_table_changed();
-    }
-    updated
 }
 
 /// Clears text in every table anchored within the main buffer's selection (or current line),
@@ -1877,10 +1906,39 @@ mod tests {
     }
 
     #[test]
+    fn multiselect_formatting_ignores_empty_cells_and_preserves_selection() {
+        let table_src = include_str!("table.rs");
+        let editor_src = include_str!("../ui/editor/mod.rs");
+
+        // toggle_tag_on_targets must filter out empty cells before computing `any_missing`
+        let toggle_fn = table_src
+            .split("pub fn toggle_tag_on_targets(")
+            .nth(1)
+            .expect("table.rs must define toggle_tag_on_targets");
+        assert!(
+            toggle_fn.contains("b.char_count() > 0"),
+            "toggle_tag_on_targets must ignore empty cells so formatting buttons don't lock active"
+        );
+        assert!(
+            toggle_fn.contains("target_buffers_or(main)"),
+            "toggle_tag_on_targets must route through target_buffers_or(main)"
+        );
+
+        // Toolbar formatting and alignment must keep multi-cell selection alive
+        let guards = editor_src
+            .matches("if !buffer_adapter::table::has_selected_cells()")
+            .count();
+        assert!(
+            guards >= 2,
+            "editor/mod.rs must guard grab_active_or_main_focus with has_selected_cells() (found {guards})"
+        );
+    }
+
+    #[test]
     fn color_controls_target_active_cell_buffer() {
         let color_src = include_str!("../ui/editor/color.rs");
         let calls = color_src
-            .matches("buffer_adapter::table::active_buffer_or(&buf)")
+            .matches("buffer_adapter::table::target_buffers_or(&buf)")
             .count();
         assert!(
             calls >= 2,
@@ -2086,16 +2144,12 @@ mod tests {
             "apply_table_alignment must keep wrapper full-width and align `inner`"
         );
 
-        // Main buffer alignment must propagate to selected table anchors
+        // Toolbar alignment only aligns text; table alignment stays in the 3-dot menu
         assert!(
-            table_src.contains("pub fn apply_alignment_to_tables_in_selection("),
-            "table.rs must expose apply_alignment_to_tables_in_selection"
-        );
-        assert!(
-            editor_src.contains(
+            !editor_src.contains(
                 "buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);"
             ),
-            "editor/mod.rs must call apply_alignment_to_tables_in_selection when aligning main buffer"
+            "toolbar alignment in editor/mod.rs must align text only, leaving table alignment to the 3-dot menu"
         );
         assert!(
             editor_src.contains("buffer_adapter::table::active_buffer_or(&buf_al)"),

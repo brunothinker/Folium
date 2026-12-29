@@ -990,7 +990,9 @@ pub fn build_editor_view(
             *ov.borrow_mut() = true;
             sync();
             rec();
-            buffer_adapter::table::grab_active_or_main_focus(&tv);
+            if !buffer_adapter::table::has_selected_cells() {
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
+            }
         });
     }
     let format_btns = inline_btns.clone();
@@ -1374,18 +1376,18 @@ pub fn build_editor_view(
                 } else {
                     None
                 };
-                let targets = buffer_adapter::table::target_buffers(&buf);
-                let applying_to_main = targets.len() == 1 && targets[0] == buf;
-                for tb in &targets {
-                    buffer_adapter::apply_alignment(tb, align);
-                }
-                if applying_to_main {
-                    buffer_adapter::table::apply_alignment_to_tables_in_selection(&buf, align);
+                for (tb, whole) in buffer_adapter::table::target_buffers_or(&buf) {
+                    if whole {
+                        tb.select_range(&tb.start_iter(), &tb.end_iter());
+                    }
+                    buffer_adapter::apply_alignment(&tb, align);
                 }
                 menu_btn.set_icon_name(icon);
                 rec();
                 pop.popdown();
-                buffer_adapter::table::grab_active_or_main_focus(&tv);
+                if !buffer_adapter::table::has_selected_cells() {
+                    buffer_adapter::table::grab_active_or_main_focus(&tv);
+                }
             });
             align_box.append(&item);
         }
