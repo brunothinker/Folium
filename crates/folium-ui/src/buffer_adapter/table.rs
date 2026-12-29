@@ -1157,6 +1157,66 @@ fn content_width(tv: &TextView) -> i32 {
     widest
 }
 
+fn fit_cell_width(tv: &TextView) {
+    // Measure unwrapped width first; otherwise WordChar wraps at the current width
+    // and prevents the cell from ever growing past 96px.
+    tv.set_wrap_mode(gtk4::WrapMode::None);
+    let padding = tv.left_margin() + tv.right_margin() + 4;
+    let desired = (content_width(tv) + padding).max(96);
+
+    // Clamp the cell width so the table never overflows the A4 page margin (`inner_width`).
+    let mut max_cell_w = desired;
+    if let Some(grid) = tv.parent().and_then(|p| p.downcast::<Grid>().ok()) {
+        let mut my_col = 0;
+        let mut col_widths: std::collections::BTreeMap<i32, i32> =
+            std::collections::BTreeMap::new();
+        let mut child = grid.first_child();
+        while let Some(w) = child {
+            child = w.next_sibling();
+            if let Ok(cell_tv) = w.downcast::<TextView>() {
+                let (col, _, _, _) = grid.query_child(&cell_tv);
+                if &cell_tv == tv {
+                    my_col = col;
+                } else {
+                    let cw = cell_tv.width_request().max(96);
+                    col_widths
+                        .entry(col)
+                        .and_modify(|v| *v = (*v).max(cw))
+                        .or_insert(cw);
+                }
+            }
+        }
+        // Find the table wrapper box whose `width_request` holds `inner_width`.
+        let mut cur = grid.parent();
+        while let Some(node) = cur {
+            if let Ok(b) = node.clone().downcast::<GtkBox>()
+                && b.width_request() >= 240
+            {
+                // Reserve space for the 3-dot button, grid borders, column spacing, and hyphenation overhang.
+                let grid_overhead = (col_widths.len() as i32) + 4;
+                let menu_reserve = 52 + grid_overhead;
+                let page_budget = (b.width_request() - menu_reserve).max(96);
+                let other_cols: i32 = col_widths
+                    .iter()
+                    .filter(|(c, _)| **c != my_col)
+                    .map(|(_, w)| *w)
+                    .sum();
+                max_cell_w = (page_budget - other_cols).max(96);
+                break;
+            }
+            cur = node.parent();
+        }
+    }
+
+    if desired > max_cell_w {
+        tv.set_width_request(max_cell_w);
+        tv.set_wrap_mode(gtk4::WrapMode::WordChar);
+    } else {
+        tv.set_width_request(desired);
+        tv.set_wrap_mode(gtk4::WrapMode::None);
+    }
+}
+
 /// Fits the cell width to its text. Waits for the second frame: tag signals fire
 /// before the tag is applied, and a zoom font change is only restyled on the next frame.
 fn schedule_fit_width(tv: &TextView) {
@@ -1166,61 +1226,46 @@ fn schedule_fit_width(tv: &TextView) {
         if frames.get() < 2 {
             return gtk4::glib::ControlFlow::Continue;
         }
-        // Measure unwrapped width first; otherwise WordChar wraps at the current width
-        // and prevents the cell from ever growing past 96px.
-        tv.set_wrap_mode(gtk4::WrapMode::None);
-        let padding = tv.left_margin() + tv.right_margin() + 4;
-        let desired = (content_width(tv) + padding).max(96);
+        fit_cell_width(tv);
+        gtk4::glib::ControlFlow::Break
+    });
+}
 
-        // Clamp the cell width so the table never overflows the A4 page margin (`inner_width`).
-        let mut max_cell_w = desired;
-        if let Some(grid) = tv.parent().and_then(|p| p.downcast::<Grid>().ok()) {
-            let mut my_col = 0;
-            let mut col_widths: std::collections::BTreeMap<i32, i32> =
-                std::collections::BTreeMap::new();
-            let mut child = grid.first_child();
-            while let Some(w) = child {
-                child = w.next_sibling();
-                if let Ok(cell_tv) = w.downcast::<TextView>() {
-                    let (col, _, _, _) = grid.query_child(&cell_tv);
-                    if &cell_tv == tv {
-                        my_col = col;
-                    } else {
-                        let cw = cell_tv.width_request().max(96);
-                        col_widths
-                            .entry(col)
-                            .and_modify(|v| *v = (*v).max(cw))
-                            .or_insert(cw);
-                    }
+/// Coordinates initial table sizing, main TextView relayout, and visibility reveal
+/// in a single FrameClock callback so the table and caret settle without racing.
+fn schedule_table_fit_and_reveal(outer: &GtkBox, grid: &Grid, main_tv: &TextView) {
+    outer.set_opacity(0.0);
+    let frames = std::cell::Cell::new(0);
+    let grid_c = grid.clone();
+    let tv_relayout = main_tv.clone();
+    outer.add_tick_callback(move |w, _| {
+        let f = frames.get() + 1;
+        frames.set(f);
+        if f < 2 {
+            return gtk4::glib::ControlFlow::Continue;
+        }
+        if f == 2 {
+            let mut child = grid_c.first_child();
+            while let Some(node) = child {
+                child = node.next_sibling();
+                if let Ok(cell_tv) = node.downcast::<TextView>() {
+                    fit_cell_width(&cell_tv);
                 }
             }
-            // Find the table wrapper box whose `width_request` holds `inner_width`.
-            let mut cur = grid.parent();
-            while let Some(node) = cur {
-                if let Ok(b) = node.clone().downcast::<GtkBox>()
-                    && b.width_request() >= 240
-                {
-                    let menu_reserve = 40;
-                    let page_budget = (b.width_request() - menu_reserve).max(96);
-                    let other_cols: i32 = col_widths
-                        .iter()
-                        .filter(|(c, _)| **c != my_col)
-                        .map(|(_, w)| *w)
-                        .sum();
-                    max_cell_w = (page_budget - other_cols).max(96);
-                    break;
-                }
-                cur = node.parent();
-            }
+            // Force GtkTextView to invalidate cached line heights below the table anchor
+            // unconditionally (same invariant as commit 40fef32).
+            let p = tv_relayout.pixels_below_lines();
+            tv_relayout.set_pixels_below_lines(p + 1);
+            tv_relayout.set_pixels_below_lines(p);
+            tv_relayout.queue_resize();
+            return gtk4::glib::ControlFlow::Continue;
         }
-
-        if desired > max_cell_w {
-            tv.set_width_request(max_cell_w);
-            tv.set_wrap_mode(gtk4::WrapMode::WordChar);
-        } else {
-            tv.set_width_request(desired);
-            tv.set_wrap_mode(gtk4::WrapMode::None);
+        if f == 3 {
+            tv_relayout.reset_cursor_blink();
+            tv_relayout.queue_draw();
+            return gtk4::glib::ControlFlow::Continue;
         }
+        w.set_opacity(1.0);
         gtk4::glib::ControlFlow::Break
     });
 }
@@ -1586,6 +1631,7 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     .row_spacing(1)
                     .column_homogeneous(false)
                     .row_homogeneous(false)
+                    .overflow(gtk4::Overflow::Hidden)
                     .css_classes(["folium-table-grid"])
                     .build();
 
@@ -1665,12 +1711,15 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     menu_pop.connect_show(move |_| {
                         pop_c.set_opacity(0.0);
                         let pop_re = pop_c.clone();
-                        gtk4::glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(25),
-                            move || {
-                                pop_re.set_opacity(1.0);
-                            },
-                        );
+                        let frames = std::cell::Cell::new(0);
+                        pop_re.add_tick_callback(move |p, _| {
+                            frames.set(frames.get() + 1);
+                            if frames.get() < 2 {
+                                return gtk4::glib::ControlFlow::Continue;
+                            }
+                            p.set_opacity(1.0);
+                            gtk4::glib::ControlFlow::Break
+                        });
                     });
                 }
 
@@ -1906,21 +1955,19 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                         }
                     }
                 }
-                text_view.add_child_at_anchor(&outer, &anchor);
-                let frames = std::cell::Cell::new(0);
-                let tv_relayout = text_view.clone();
-                text_view.add_tick_callback(move |_, _| {
-                    frames.set(frames.get() + 1);
-                    if frames.get() < 2 {
-                        return gtk4::glib::ControlFlow::Continue;
+                // Pre-fit cells before attaching so GtkTextView computes the anchor
+                // height accurately on the very first frame (avoids caret jump on first undo).
+                {
+                    let mut child = grid.first_child();
+                    while let Some(node) = child {
+                        child = node.next_sibling();
+                        if let Ok(cell_tv) = node.downcast::<TextView>() {
+                            fit_cell_width(&cell_tv);
+                        }
                     }
-                    // Force GtkTextView to invalidate cached line heights below the table anchor.
-                    let p = tv_relayout.pixels_below_lines();
-                    tv_relayout.set_pixels_below_lines(p + 1);
-                    tv_relayout.set_pixels_below_lines(p);
-                    tv_relayout.queue_resize();
-                    gtk4::glib::ControlFlow::Break
-                });
+                }
+                text_view.add_child_at_anchor(&outer, &anchor);
+                schedule_table_fit_and_reveal(&outer, &grid, text_view);
             } else if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
                 *live.inner_width.borrow_mut() = inner_width;
                 apply_table_alignment(&live.wrapper, &live.grid, *live.align.borrow(), inner_width);
@@ -1980,7 +2027,7 @@ mod tests {
     fn schedule_fit_width_clamps_to_a4_and_wraps_only_on_overflow() {
         let table_src = include_str!("table.rs");
         let fit_fn = table_src
-            .split("fn schedule_fit_width(")
+            .split("fn fit_cell_width(")
             .nth(1)
             .and_then(|s| s.split("fn bind_auto_width(").next())
             .expect("table.rs must define schedule_fit_width");
@@ -1997,7 +2044,7 @@ mod tests {
         );
 
         assert!(
-            fit_fn.contains("let menu_reserve = 40;")
+            fit_fn.contains("let menu_reserve = 52 + grid_overhead;")
                 && fit_fn.contains("max_cell_w = (page_budget - other_cols).max(96);"),
             "schedule_fit_width must clamp cell width to the remaining A4 page budget"
         );
