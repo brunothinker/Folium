@@ -1166,8 +1166,61 @@ fn schedule_fit_width(tv: &TextView) {
         if frames.get() < 2 {
             return gtk4::glib::ControlFlow::Continue;
         }
+        // Measure unwrapped width first; otherwise WordChar wraps at the current width
+        // and prevents the cell from ever growing past 96px.
+        tv.set_wrap_mode(gtk4::WrapMode::None);
         let padding = tv.left_margin() + tv.right_margin() + 4;
-        tv.set_width_request((content_width(tv) + padding).max(96));
+        let desired = (content_width(tv) + padding).max(96);
+
+        // Clamp the cell width so the table never overflows the A4 page margin (`inner_width`).
+        let mut max_cell_w = desired;
+        if let Some(grid) = tv.parent().and_then(|p| p.downcast::<Grid>().ok()) {
+            let mut my_col = 0;
+            let mut col_widths: std::collections::BTreeMap<i32, i32> =
+                std::collections::BTreeMap::new();
+            let mut child = grid.first_child();
+            while let Some(w) = child {
+                child = w.next_sibling();
+                if let Ok(cell_tv) = w.downcast::<TextView>() {
+                    let (col, _, _, _) = grid.query_child(&cell_tv);
+                    if &cell_tv == tv {
+                        my_col = col;
+                    } else {
+                        let cw = cell_tv.width_request().max(96);
+                        col_widths
+                            .entry(col)
+                            .and_modify(|v| *v = (*v).max(cw))
+                            .or_insert(cw);
+                    }
+                }
+            }
+            // Find the table wrapper box whose `width_request` holds `inner_width`.
+            let mut cur = grid.parent();
+            while let Some(node) = cur {
+                if let Ok(b) = node.clone().downcast::<GtkBox>()
+                    && b.width_request() >= 240
+                {
+                    let menu_reserve = 40;
+                    let page_budget = (b.width_request() - menu_reserve).max(96);
+                    let other_cols: i32 = col_widths
+                        .iter()
+                        .filter(|(c, _)| **c != my_col)
+                        .map(|(_, w)| *w)
+                        .sum();
+                    max_cell_w = (page_budget - other_cols).max(96);
+                    break;
+                }
+                cur = node.parent();
+            }
+        }
+
+        if desired > max_cell_w {
+            tv.set_width_request(max_cell_w);
+            tv.set_wrap_mode(gtk4::WrapMode::WordChar);
+        } else {
+            tv.set_width_request(desired);
+            tv.set_wrap_mode(gtk4::WrapMode::None);
+        }
         gtk4::glib::ControlFlow::Break
     });
 }
@@ -1920,6 +1973,39 @@ mod tests {
         assert!(
             src.contains("pub fn active_buffer_or("),
             "active_buffer_or must stay exposed for color controls"
+        );
+    }
+
+    #[test]
+    fn schedule_fit_width_clamps_to_a4_and_wraps_only_on_overflow() {
+        let table_src = include_str!("table.rs");
+        let fit_fn = table_src
+            .split("fn schedule_fit_width(")
+            .nth(1)
+            .and_then(|s| s.split("fn bind_auto_width(").next())
+            .expect("table.rs must define schedule_fit_width");
+
+        let none_pos = fit_fn
+            .find("tv.set_wrap_mode(gtk4::WrapMode::None);")
+            .expect("schedule_fit_width must reset WrapMode::None before measuring");
+        let measure_pos = fit_fn
+            .find("content_width(tv)")
+            .expect("schedule_fit_width must measure content_width(tv)");
+        assert!(
+            none_pos < measure_pos,
+            "WrapMode::None must be set before content_width(tv) so cells can grow horizontally"
+        );
+
+        assert!(
+            fit_fn.contains("let menu_reserve = 40;")
+                && fit_fn.contains("max_cell_w = (page_budget - other_cols).max(96);"),
+            "schedule_fit_width must clamp cell width to the remaining A4 page budget"
+        );
+
+        assert!(
+            fit_fn.contains("if desired > max_cell_w {")
+                && fit_fn.contains("tv.set_wrap_mode(gtk4::WrapMode::WordChar);"),
+            "schedule_fit_width must enable WrapMode::WordChar only when overflowing max_cell_w"
         );
     }
 
