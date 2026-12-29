@@ -88,7 +88,7 @@ Rules that must keep holding:
 <details>
 <summary><code>src/lib.rs</code>: crate entry point</summary>
 
-- Declares modules and re-exports core types.
+- Declares modules and re-exports core types (`AppConfig`, `ShortcutsConfig`, `SidebarSize`, `SortOrder`, `ThemeMode`, `FoliumError`, `Block`, `Folder`, `Note`, `Span`, `TableCell`, `TextAlign`, `Vault`).
 
 </details>
 
@@ -103,6 +103,7 @@ Rules that must keep holding:
 <summary><code>src/config.rs</code>: user preferences</summary>
 
 - `AppConfig`, `ShortcutsConfig`, `ThemeMode`, `SidebarSize`, `SortOrder`.
+- `ShortcutsConfig` includes `editor_delete` (defaults to `Backspace`), scoped to the editor so it can coexist with the vault's `delete` shortcut (`Delete`).
 - Missing fields fall back to defaults so older configs keep opening.
 - Bounds: autosave 200 to 30000 ms; sidebar width 300 to 480.
 
@@ -172,8 +173,10 @@ Rules that must keep holding:
 
 - Builds views, open-note tabs (falling back to `welcome` when closing or deleting the last tab), search, and sorting.
 - Defines `save_active`, note/folder creation, and global shortcuts.
+- Wires `Alt+Enter` to open the note Properties dialog (`show_note_info_dialog`).
 - Wires `editor.title_entry` for inline rename parity (`Enter` commits, updates `open_notes`, calls `tabs_cb`, and returns focus to the editor `TextView`; `Esc` and focus-leave revert).
 - Defers `F2` inline rename via `idle_add_local_once` (matching context-menu rename timing) and ignores duplicate `F2` presses while `.folium-inline-rename` is focused.
+- Syncs `table::set_language` and `table::set_editor_delete` on startup and on language change.
 - Always opens the default vault; `vault_path` in config is currently unused.
 - The welcome screen exists, though its buttons are not wired yet.
 
@@ -196,6 +199,7 @@ Rules that must keep holding:
 - Lists are text prefixes (`• `, `1. `, `☐ `). Numbers only form a list when sequential from 1.
 - Alignment, autolinks, divider, table (`block:table`), and rich copy/paste.
 - Maintains `SHARED_RICH_CLIPBOARD` for copying/pasting rich blocks (including tables) between cells and the main editor.
+- Exposes `is_table_line` to distinguish table anchors from dividers.
 - `load_blocks_into_buffer` inserts `Block::Table` anchors without a trailing `\n` to prevent cumulative blank lines across undo/redo roundtrips.
 
 </details>
@@ -203,20 +207,21 @@ Rules that must keep holding:
 <details>
 <summary><code>src/buffer_adapter/table.rs</code>: interactive tables</summary>
 
-- GTK4 `Grid` embedded in a `TextChildAnchor` tagged `block:table`.
+- GTK4 `Grid` (with `Overflow::Hidden`) embedded in a `TextChildAnchor` tagged `block:table`.
 - `LIVE_TABLES` holds live cell state keyed by anchor — **never remove** individual entries on anchor `cut`/`delete`, or `Ctrl+Z` restores an empty table.
 - Multi-cell selection (250ms single-click delay, `Ctrl`+click, `Shift`+click/arrows), keyboard navigation, and per-cell auto width.
-- 3-dot menu (`PopoverMenu` stacked with `.folium-menu`): add/remove row/column, alignment (`toolbar.align*` locale keys via `tbl.align_*` actions), copy, cut, and delete table.
-- `set_language` syncs menu translations with the language configured in `window.rs`.
-- **Format sync**: `notify_cell_format_changed` updates `ACTIVE_CELL_FORMAT` and notifies the toolbar via `TABLE_ON_FORMAT_CHANGE` whenever the cursor moves inside a cell.
+- **Width clamping & wrapping**: `fit_cell_width` measures unwrapped width first (`WrapMode::None`), clamps it to the remaining A4 page budget (`inner_width` minus 3-dot menu and grid overhead), and enables `WrapMode::WordChar` only on overflow.
+- **3-dot menu**: stacked `PopoverMenu` with `.folium-menu` (add/remove row/column, alignment via `toolbar.align*` locale keys and `tbl.align_*` actions, copy, cut, and delete table). Stays transparent (`opacity(0.0)`) on the initial map frame via `add_tick_callback` so Wayland finishes anchoring it before showing (preventing a `(0, 0)` flash).
+- `set_language` syncs menu translations and `set_editor_delete` syncs the editor delete accelerator with `window.rs`.
+- **Format sync & multi-cell targets**: `notify_cell_format_changed` updates `ACTIVE_CELL_FORMAT` and notifies the toolbar via `TABLE_ON_FORMAT_CHANGE`. `target_buffers_or` resolves active targets (multi-selected cells, whole tables in the main buffer selection, or active cell/main buffer), `has_selected_cells` keeps multi-cell selection alive across toolbar actions, and `toggle_tag_on_targets` ignores empty cells when computing `any_missing` so blank cells do not lock formatting buttons on.
 - **Typing & paste guards**: `IS_TYPING_IN_CELL` suppresses `cursor_position_notify` during the `idle_add_local_once` in `connect_insert_text` (preventing style loss after the first typed char), and multi-char inserts (`char_len > 1`) are skipped to preserve pasted rich-text tags.
 - **Focus & mouse selection**: when a cell `TextView` already has focus (`tv_c.is_focus()`), single clicks and drags behave purely as text selection — never stealing focus to the `Grid` or firing the cell-selection timer.
 - **Unified Undo/Redo**: `make_cell_view` and `rebuild_grid` disable GTK's native per-cell undo (`tv.buffer().set_enable_undo(false)`) so `Ctrl+Z`/`Ctrl+Y` inside cells share the editor's global stack.
-- **BackSpace vs Delete**: `BackSpace` only clears text — `clear_selected_cells` prioritizes active cell text selection (`ACTIVE_CELL_BUFFER`) before clearing cells in `selected_cells`, and `clear_tables_in_selection` clears tables selected in the main buffer while preserving structure. `Delete` performs structural removal (rows, columns, or whole table).
+- **BackSpace vs Delete**: `BackSpace` only clears text — `clear_selected_cells` prioritizes active cell text selection (`ACTIVE_CELL_BUFFER`) before clearing cells in `selected_cells`, and `clear_tables_in_selection` clears tables selected in the main buffer while preserving structure. `Delete` performs structural removal (rows, columns, or whole table). `copy_selected_cells(true)` delegates structural deletion to `delete_selected_cells()`.
 - **Scroll**: focus transitions (`focus_cell_at`, `wire_cell_nav`) use `preserve_scroll_value` / `restore_scroll_value` alongside `vp.set_scroll_to_focus(false)` on the editor's `Viewport` to prevent jumping to the top.
-- **Table alignment & menu positioning**: `outer` stays full-width (`width_request(width)`, `hexpand(true)`) because GTK `TextChildAnchor` ignores child `halign`; an `inner` `GtkBox` wraps `[grid, menu_btn]` and receives `halign`/`hexpand` so the 3-dot button follows the table across Left/Center/Right/Justify. `apply_alignment_to_tables_in_selection` aligns tables anchored in the main buffer selection, and `bind_auto_width` + `make_cell_view` keep cell `TextView` justification synced with `align:*` tags.
-- **Active buffer**: `active_buffer_or` exposes the active cell `TextBuffer` for external controls (such as color pickers).
-- **Relayout after hydration**: `sync_table_widgets` schedules a 2-frame `add_tick_callback` after `add_child_at_anchor` to toggle `pixels_below_lines` and call `queue_resize()`, forcing `GtkTextView` to invalidate cached line heights below the table anchor (fixing caret rendering and click hit-testing).
+- **Table alignment & menu positioning**: `outer` stays full-width (`width_request(width)`, `hexpand(true)`) because GTK `TextChildAnchor` ignores child `halign`; an `inner` `GtkBox` wraps `[grid, menu_btn]` and receives `halign`/`hexpand` so the 3-dot button follows the table across Left/Center/Right/Justify. Table alignment is controlled exclusively by the 3-dot menu (decoupled from the toolbar alignment button). `bind_auto_width` and `make_cell_view` keep cell `TextView` justification synced with `align:*` tags.
+- **Active buffer**: `active_buffer_or` exposes the active cell `TextBuffer` for external controls.
+- **Frame-synced fit & reveal**: cells are pre-fit before `add_child_at_anchor`, then `schedule_table_fit_and_reveal` keeps `outer` at `opacity(0.0)`, fits cell widths and forces a `GtkTextView` relayout (`pixels_below_lines` toggle + `queue_resize()`) on frame 2, calls `reset_cursor_blink()` + `queue_draw()` on frame 3, and reveals `opacity(1.0)` on frame 4.
 
 </details>
 
@@ -224,6 +229,7 @@ Rules that must keep holding:
 <summary><code>src/shortcuts.rs</code>: keyboard shortcuts</summary>
 
 - Capture, comparison, normalization, and conflict detection.
+- `ShortcutScope` (`Vault`, `Editor`) and `find_shortcut_conflict_in_scope` allow reusing the same key across different scopes (e.g., `Delete` in vault vs editor) while catching intra-scope conflicts.
 
 </details>
 
@@ -238,6 +244,7 @@ Rules that must keep holding:
 <summary><code>locales/en.json and locales/pt-BR.json</code>: UI strings</summary>
 
 - Embedded at compile time. Both files must share the exact same keys (enforced by a test).
+- Includes table menu strings, `ctx.cut` / `ctx.select_all`, `settings.shortcut_editor_delete`, and renamed `ctx.info` / `info.title` (`Properties` / `Propriedades`).
 
 </details>
 
@@ -251,9 +258,10 @@ Rules that must keep holding:
 <details>
 <summary><code>src/ui/sidebar.rs</code>: folder and note tree</summary>
 
-- `populate_tree_level`: renders the tree, context menus, and drag-and-drop.
+- `populate_tree_level`: renders the tree, context menus (without red destructive styling on reversible trash actions), and drag-and-drop.
 - Copy, paste, duplicate, undo, and redo.
-- Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed; re-checks `has_focus()` on idle before cancelling on focus-leave and syncs `open_notes` + `tabs_cb` on commit) and note info dialog.
+- Inline rename (via `gtk4::Stack` inside `prefix_box`, keeping tree guides, icon, and timestamp fixed; re-checks `has_focus()` on idle before cancelling on focus-leave and syncs `open_notes` + `tabs_cb` on commit).
+- `show_note_info_dialog` (Properties dialog, also reachable via `Alt+Enter`) counts words/chars inside `Block::Table` cells.
 
 </details>
 
@@ -276,7 +284,7 @@ Rules that must keep holding:
 <details>
 <summary><code>src/ui/settings_shortcuts.rs</code>: shortcuts tab</summary>
 
-- Captures a new shortcut, warns on conflicts, and restores defaults.
+- Captures a new shortcut, checks conflicts per `ShortcutScope`, warns on conflicts, and restores defaults (including `editor_delete`).
 - **General rule**: every shortcut shown in tooltips, menus, or handled by the app must come from `ShortcutsConfig` (`config.json`), never hardcoded in source or translations.
 
 </details>
@@ -284,12 +292,15 @@ Rules that must keep holding:
 <details>
 <summary><code>src/ui/editor/mod.rs</code>: text editor</summary>
 
-- `build_editor_view`: formatting bar, text area, tabs, and bottom bar.
+- `build_editor_view`: formatting bar (including the Insert Table popover), text area, tabs, and bottom bar.
+- Custom context menu for the main `TextView` so displayed shortcuts always reflect `config.shortcuts` (including `editor_delete`, `undo`, and `redo`) instead of GTK's hardcoded labels.
 - Snapshot-based undo and redo (up to 100 entries).
 - Debounced autosave and unconditional save on window close.
 - Wires `table::set_on_change` to `schedule_snapshot` (500ms debounce with `is_alphanumeric()` word-boundary guard) and `table::set_on_format_change` to the toolbar, clearing `format_override` when the cursor moves inside a cell.
+- Formatting buttons route through `table::toggle_tag_on_targets` and guard `grab_active_or_main_focus` with `!table::has_selected_cells()` to preserve multi-cell selection.
+- Toolbar alignment aligns text only (leaving table alignment to the table's 3-dot menu) and syncs UI state from `table::active_buffer_or`.
 - Disables `vp.set_scroll_to_focus(false)` on the editor `ScrolledWindow`'s `Viewport` to prevent automatic scroll jumps when focusing tables or the editor.
-- Routes `BackSpace` on table lines selected in the main buffer to `table::clear_tables_in_selection`.
+- Routes `BackSpace` on table lines selected in the main buffer to `table::clear_tables_in_selection` and intercepts table `Delete`/`BackSpace` before `!tv_clip.is_focus()`.
 - Uses `offset_with_anchors` in undo/redo to compensate for `TextChildAnchor` slots (omitted by `buffer.text(..., false)`) so the caret lands on the exact changed character instead of shifting left when tables precede it.
 
 </details>
@@ -298,6 +309,7 @@ Rules that must keep holding:
 <summary><code>src/ui/editor/caret.rs</code>: custom-drawn caret</summary>
 
 - Tracks font size and zoom, blinks, and keeps the active line visible.
+- Draws and handles navigation only when `tv.is_focus()` is true; moves left/right via `backward_char()` / `forward_char()`.
 - Fixed white color.
 
 </details>
@@ -306,7 +318,7 @@ Rules that must keep holding:
 <summary><code>src/ui/editor/color.rs</code>: text and highlight colors</summary>
 
 - Palette, recent colors, and custom picker.
-- Routes apply and clear actions through `buffer_adapter::table::active_buffer_or(&buf)` so colors work in both the main editor and selected text inside table cells.
+- Routes both apply and clear actions through `buffer_adapter::table::target_buffers_or(&buf)` so colors work on the main editor, active cell, multi-selected cells, or whole selected tables.
 
 </details>
 
@@ -333,7 +345,7 @@ Rules that must keep holding:
 
 ## Shortcut and Menu Rules
 
-- **Single source of truth**: every shortcut (including `Undo` and `Redo`) is defined in `ShortcutsConfig` (`config.json`) and synced to tooltips/labels via `sync_shortcut_tooltips` (in `editor/mod.rs`).
+- **Single source of truth**: every shortcut (including `Undo`, `Redo`, and `editor_delete`) is defined in `ShortcutsConfig` (`config.json`), validated per `ShortcutScope`, and synced to tooltips/labels via `sync_shortcut_tooltips` (in `editor/mod.rs`).
 - **Native menus**: context popovers share the global `.folium-menu` class (GNOME/Nautilus style: stacked submenus, min-width `210px`, `12px` radius, no red danger styling on reversible actions like *Move to trash*).
 
 ## Tests
@@ -355,35 +367,35 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-core/tests/config.rs</code>: configuration</summary>
 
-- Defaults, legacy/invalid files, bounds, and atomic writes.
+- Defaults, legacy/invalid files (including legacy configs without `editor_delete`), no duplicate defaults per scope, bounds, and atomic writes.
 
 </details>
 
 <details>
 <summary><code>folium-ui/src/buffer_adapter/tests.rs</code>: editor and blocks</summary>
 
-- Style and block roundtrips (including table roundtrips without extra newlines), lists, links, and copy/paste.
+- Style and block roundtrips (including table roundtrips without extra newlines), `is_table_line` vs divider distinction, lists, links, and copy/paste.
 
 </details>
 
 <details>
 <summary><code>folium-ui/src/buffer_adapter/table.rs (tests module)</code>: interactive table invariants</summary>
 
-- `LIVE_TABLES` retention, typing/paste guards, color routing, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, `BackSpace` text/table-line clearing, and table alignment menu/layout invariants.
+- `LIVE_TABLES` retention, typing/paste guards, `fit_cell_width` A4 clamping & overflow wrapping, multi-cell formatting ignoring empty cells and preserving selection, color routing via `target_buffers_or`, `Delete` vs `BackSpace` and cut undo, cell edit snapshots, unified debounced undo, viewport `scroll_to_focus`, `BackSpace` text/table-line clearing, and table alignment menu/layout invariants.
 
 </details>
 
 <details>
 <summary><code>folium-ui/src/shortcuts/tests.rs</code>: shortcuts</summary>
 
-- Capture, comparison, and conflicts.
+- Capture, comparison, and scoped conflict detection (`scoped_conflict_allows_same_key_across_scopes`).
 
 </details>
 
 <details>
 <summary><code>folium-ui/src/ui/sidebar/tests.rs</code>: sidebar</summary>
 
-- Move, paste, duplicate, undo, inline rename focus/tabs sync invariants, and helpers.
+- Move, paste, duplicate (with undo/redo), `TrashBatch` undo/redo, inline rename focus/tabs sync invariants, and helpers.
 
 </details>
 
