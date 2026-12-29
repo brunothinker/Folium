@@ -1283,20 +1283,59 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 }
             }
 
-            if !in_text_input && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+            let focused_is_inline_rename = {
+                let mut cur = gtk4::prelude::GtkWindowExt::focus(&window_k);
+                let mut found = false;
+                while let Some(w) = cur {
+                    if w.has_css_class("folium-inline-rename") {
+                        found = true;
+                        break;
+                    }
+                    cur = w.parent();
+                }
+                found
+            };
+            if (!in_text_input || pointer_in_sidebar)
+                && !focused_is_inline_rename
+                && mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
+            {
+                let select_hover_or_selection = || {
+                    let mut st = state_k.borrow_mut();
+                    let hovered_key = st.hovered_item.as_ref().map(|(is_note, id)| {
+                        if *is_note {
+                            format!("note:{id}")
+                        } else {
+                            format!("folder:{id}")
+                        }
+                    });
+                    if let Some(hk) = hovered_key
+                        && !st.selected_items.contains(&hk)
+                    {
+                        st.selected_items.clear();
+                        st.selected_items.insert(hk);
+                    }
+                };
                 if key == gtk4::gdk::Key::c || key == gtk4::gdk::Key::C {
+                    select_hover_or_selection();
                     crate::ui::sidebar::copy_selected_items(&state_k);
                     return gtk4::glib::Propagation::Stop;
                 }
                 if key == gtk4::gdk::Key::v || key == gtk4::gdk::Key::V {
                     let (items, target) = {
                         let st = state_k.borrow();
-                        (
-                            st.clipboard_items.clone(),
-                            st.selected_folder_id
+                        let target = match st.hovered_item.as_ref() {
+                            Some((false, fid)) => Some(fid.clone()),
+                            Some((true, nid)) => st
+                                .vault
+                                .as_ref()
+                                .and_then(|v| v.load_note(nid).ok())
+                                .and_then(|n| n.folder_id),
+                            None => st
+                                .selected_folder_id
                                 .clone()
                                 .or_else(|| st.current_folder.clone()),
-                        )
+                        };
+                        (st.clipboard_items.clone(), target)
                     };
                     if crate::ui::sidebar::paste_items_into(&state_k, &items, target) {
                         refresh_k();
@@ -1304,6 +1343,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                     return gtk4::glib::Propagation::Stop;
                 }
                 if key == gtk4::gdk::Key::d || key == gtk4::gdk::Key::D {
+                    select_hover_or_selection();
                     if crate::ui::sidebar::duplicate_selected_items(&state_k) {
                         refresh_k();
                     }
@@ -1436,10 +1476,6 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 }
             }
 
-            let focused_is_inline_rename = focused_widget
-                .as_ref()
-                .map(|w| w.has_css_class("folium-inline-rename"))
-                .unwrap_or(false);
             if focused_is_inline_rename {
                 if is_rename_key {
                     return gtk4::glib::Propagation::Stop;
