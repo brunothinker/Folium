@@ -196,6 +196,7 @@ Rules that must keep holding:
 - Lists are text prefixes (`• `, `1. `, `☐ `). Numbers only form a list when sequential from 1.
 - Alignment, autolinks, divider, table (`block:table`), and rich copy/paste.
 - Maintains `SHARED_RICH_CLIPBOARD` for copying/pasting rich blocks (including tables) between cells and the main editor.
+- `load_blocks_into_buffer` inserts `Block::Table` anchors without a trailing `\n` to prevent cumulative blank lines across undo/redo roundtrips.
 
 </details>
 
@@ -215,6 +216,7 @@ Rules that must keep holding:
 - **Scroll**: focus transitions (`focus_cell_at`, `wire_cell_nav`) use `preserve_scroll_value` / `restore_scroll_value` alongside `vp.set_scroll_to_focus(false)` on the editor's `Viewport` to prevent jumping to the top.
 - **Table alignment & menu positioning**: `outer` stays full-width (`width_request(width)`, `hexpand(true)`) because GTK `TextChildAnchor` ignores child `halign`; an `inner` `GtkBox` wraps `[grid, menu_btn]` and receives `halign`/`hexpand` so the 3-dot button follows the table across Left/Center/Right/Justify. `apply_alignment_to_tables_in_selection` aligns tables anchored in the main buffer selection, and `bind_auto_width` + `make_cell_view` keep cell `TextView` justification synced with `align:*` tags.
 - **Active buffer**: `active_buffer_or` exposes the active cell `TextBuffer` for external controls (such as color pickers).
+- **Relayout after hydration**: `sync_table_widgets` schedules a 2-frame `add_tick_callback` after `add_child_at_anchor` to toggle `pixels_below_lines` and call `queue_resize()`, forcing `GtkTextView` to invalidate cached line heights below the table anchor (fixing caret rendering and click hit-testing).
 
 </details>
 
@@ -288,6 +290,7 @@ Rules that must keep holding:
 - Wires `table::set_on_change` to `schedule_snapshot` (500ms debounce with `is_alphanumeric()` word-boundary guard) and `table::set_on_format_change` to the toolbar, clearing `format_override` when the cursor moves inside a cell.
 - Disables `vp.set_scroll_to_focus(false)` on the editor `ScrolledWindow`'s `Viewport` to prevent automatic scroll jumps when focusing tables or the editor.
 - Routes `BackSpace` on table lines selected in the main buffer to `table::clear_tables_in_selection`.
+- Uses `offset_with_anchors` in undo/redo to compensate for `TextChildAnchor` slots (omitted by `buffer.text(..., false)`) so the caret lands on the exact changed character instead of shifting left when tables precede it.
 
 </details>
 
@@ -359,7 +362,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/buffer_adapter/tests.rs</code>: editor and blocks</summary>
 
-- Style and block roundtrips, lists, links, and copy/paste.
+- Style and block roundtrips (including table roundtrips without extra newlines), lists, links, and copy/paste.
 
 </details>
 

@@ -1807,6 +1807,20 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     }
                 }
                 text_view.add_child_at_anchor(&outer, &anchor);
+                let frames = std::cell::Cell::new(0);
+                let tv_relayout = text_view.clone();
+                text_view.add_tick_callback(move |_, _| {
+                    frames.set(frames.get() + 1);
+                    if frames.get() < 2 {
+                        return gtk4::glib::ControlFlow::Continue;
+                    }
+                    // Force GtkTextView to invalidate cached line heights below the table anchor.
+                    let p = tv_relayout.pixels_below_lines();
+                    tv_relayout.set_pixels_below_lines(p + 1);
+                    tv_relayout.set_pixels_below_lines(p);
+                    tv_relayout.queue_resize();
+                    gtk4::glib::ControlFlow::Break
+                });
             } else if let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) {
                 *live.inner_width.borrow_mut() = inner_width;
                 apply_table_alignment(&live.wrapper, &live.grid, *live.align.borrow(), inner_width);

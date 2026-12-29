@@ -275,3 +275,37 @@ fn is_table_line_distinguishes_table_from_divider_and_text() {
     assert!(super::is_table_line(&buf, 2));
     assert!(super::is_divider_line(&buf, 2));
 }
+
+#[gtk4::test]
+fn load_blocks_table_does_not_add_extra_newlines_across_roundtrips() {
+    let blocks = vec![
+        Block::Table {
+            rows: vec![vec![folium_core::TableCell::default()]],
+            align: TextAlign::Left,
+            has_header: false,
+        },
+        Block::Paragraph {
+            spans: vec![Span {
+                text: "after table".to_string(),
+                ..Default::default()
+            }],
+            align: TextAlign::Left,
+        },
+    ];
+
+    let buf = TextBuffer::new(None);
+    init_tag_table(&buf.tag_table());
+
+    load_blocks_into_buffer(&buf, &blocks);
+    let lines_first = buf.line_count();
+
+    let saved = save_buffer_to_blocks(&buf);
+    load_blocks_into_buffer(&buf, &saved);
+    let lines_second = buf.line_count();
+
+    assert_eq!(lines_first, 2, "Expected 1 table line + 1 paragraph line");
+    assert_eq!(
+        lines_second, lines_first,
+        "Roundtrip must not append ghost lines"
+    );
+}

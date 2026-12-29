@@ -256,8 +256,6 @@ pub fn init_tag_table(table: &TextTagTable) {
         TextTag::builder()
             .name("block:table")
             .editable(false)
-            .pixels_above_lines(6)
-            .pixels_below_lines(6)
             .build(),
     );
 }
@@ -1140,7 +1138,6 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                     buffer.apply_tag(&tag, &start, &iter);
                 }
                 table::register_table_block(&anchor, block.clone());
-                buffer.insert(&mut iter, "\n");
             }
             Block::Image { .. } => {}
         }

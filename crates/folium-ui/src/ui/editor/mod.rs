@@ -273,7 +273,8 @@ pub fn build_editor_view(
                     .to_string();
                 let diff_off = find_diff_offset(&old_text, &new_text);
                 let max_off = buf.end_iter().offset();
-                let target_iter = buf.iter_at_offset(diff_off.clamp(0, max_off));
+                let target_iter =
+                    buf.iter_at_offset(offset_with_anchors(&buf, diff_off).clamp(0, max_off));
                 buf.place_cursor(&target_iter);
                 *last.borrow_mut() = blocks;
                 *flag.borrow_mut() = false;
@@ -329,7 +330,8 @@ pub fn build_editor_view(
                     .to_string();
                 let diff_off = find_diff_offset(&old_text, &new_text);
                 let max_off = buf.end_iter().offset();
-                let target_iter = buf.iter_at_offset(diff_off.clamp(0, max_off));
+                let target_iter =
+                    buf.iter_at_offset(offset_with_anchors(&buf, diff_off).clamp(0, max_off));
                 buf.place_cursor(&target_iter);
                 *last.borrow_mut() = blocks;
                 *flag.borrow_mut() = false;
@@ -2075,6 +2077,25 @@ impl EditorView {
     }
 }
 
+/// Converts a character offset from `buffer.text(..., false)` into a buffer offset
+/// by counting any `TextChildAnchor` slots (such as tables) that appear before it.
+pub(crate) fn offset_with_anchors(buf: &gtk4::TextBuffer, text_offset: i32) -> i32 {
+    let mut anchor_count = 0i32;
+    let mut scan = buf.start_iter();
+    let mut seen_chars = 0i32;
+    while seen_chars < text_offset {
+        if scan.child_anchor().is_some() {
+            anchor_count += 1;
+        } else {
+            seen_chars += 1;
+        }
+        if !scan.forward_char() {
+            break;
+        }
+    }
+    text_offset + anchor_count
+}
+
 /// Computes the cursor offset in `new_text` right after the changed span relative to `old_text`.
 pub(crate) fn find_diff_offset(old_text: &str, new_text: &str) -> i32 {
     let a_chars: Vec<char> = old_text.chars().collect();
@@ -2099,7 +2120,25 @@ pub(crate) fn find_diff_offset(old_text: &str, new_text: &str) -> i32 {
 
 #[cfg(test)]
 mod undo_offset_tests {
-    use super::find_diff_offset;
+    use super::{find_diff_offset, offset_with_anchors};
+    use gtk4::prelude::TextBufferExt;
+
+    #[gtk4::test]
+    fn offset_with_anchors_accounts_for_table_anchors_before_cursor() {
+        let buf = gtk4::TextBuffer::new(None);
+        let mut iter = buf.start_iter();
+        let _anchor1 = buf.create_child_anchor(&mut iter);
+        buf.insert(&mut iter, "\n");
+        buf.insert(&mut iter, "hello");
+
+        // `buf.text(..., false)` skips the child anchor, so "hello" ends at index 6 ("\nhello").
+        let visible = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+        assert_eq!(visible.as_str(), "\nhello");
+        let text_off = visible.chars().count() as i32;
+
+        let buf_off = offset_with_anchors(&buf, text_off);
+        assert_eq!(buf_off, buf.end_iter().offset());
+    }
 
     #[test]
     fn cursor_lands_at_end_of_change_for_undo_and_redo() {
