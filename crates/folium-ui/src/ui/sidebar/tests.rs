@@ -31,6 +31,7 @@ impl Fixture {
             selection_anchor: None,
             visible_order: Vec::new(),
             clipboard_items: Vec::new(),
+            clipboard_is_cut: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             pointer_in_sidebar: false,
@@ -318,4 +319,106 @@ fn sidebar_shortcuts_hover_and_inline_rename_invariants() {
         window_src.contains("let target = match st.hovered_item.as_ref() {"),
         "window.rs must resolve hovered_item as paste target for Ctrl+V"
     );
+}
+
+#[test]
+fn cut_and_move_note_and_folder_with_undo_redo() {
+    let f = Fixture::new();
+    let folder_a = f.folder("A", None);
+    let folder_b = f.folder("B", None);
+    let child = f.folder("Child", Some(&folder_a.id));
+    let note = f.note("Moved");
+
+    // Cutting keeps clipboard_is_cut=true and leaves items intact until pasted
+    {
+        let mut st = f.state.borrow_mut();
+        st.selected_items.insert(format!("note:{}", note.id));
+        st.selected_items.insert(format!("folder:{}", folder_a.id));
+    }
+    cut_selected_items(&f.state);
+    let items = {
+        let st = f.state.borrow();
+        assert!(st.clipboard_is_cut);
+        assert_eq!(st.clipboard_items.len(), 2);
+        st.clipboard_items.clone()
+    };
+    assert_eq!(f.vault.load_note(&note.id).unwrap().folder_id, None);
+
+    // Moving a folder into itself or a descendant is rejected
+    assert!(!move_items_into(
+        &f.state,
+        &[format!("folder:{}", folder_a.id)],
+        Some(child.id.clone()),
+    ));
+
+    // Moving note + folder into folder_b updates parents and supports undo/redo
+    assert!(move_items_into(&f.state, &items, Some(folder_b.id.clone())));
+    assert_eq!(
+        f.vault.load_note(&note.id).unwrap().folder_id,
+        Some(folder_b.id.clone())
+    );
+    let moved_a = f
+        .vault
+        .load_folders()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == folder_a.id)
+        .unwrap();
+    assert_eq!(moved_a.parent_id, Some(folder_b.id.clone()));
+
+    assert!(undo_sidebar_action(&f.state));
+    assert_eq!(f.vault.load_note(&note.id).unwrap().folder_id, None);
+    let restored_a = f
+        .vault
+        .load_folders()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == folder_a.id)
+        .unwrap();
+    assert_eq!(restored_a.parent_id, None);
+
+    assert!(redo_sidebar_action(&f.state));
+    assert_eq!(
+        f.vault.load_note(&note.id).unwrap().folder_id,
+        Some(folder_b.id.clone())
+    );
+
+    // Copying clears clipboard_is_cut
+    copy_selected_items(&f.state);
+    assert!(!f.state.borrow().clipboard_is_cut);
+}
+
+#[test]
+fn context_menus_cut_create_and_empty_area_invariants() {
+    let window_src = include_str!("../../window.rs");
+    let sidebar_src = include_str!("../sidebar.rs");
+
+    assert!(
+        window_src.contains("crate::ui::sidebar::cut_selected_items(&state_k);"),
+        "window.rs must wire Ctrl+X to cut_selected_items"
+    );
+    assert!(
+        window_src.contains("crate::ui::sidebar::move_items_into(&state_k, &items, target)"),
+        "window.rs must move cut items on Ctrl+V"
+    );
+    assert!(
+        window_src.contains(
+            "install_empty_area_context_menu(&sidebar_scroll, &state, &refresh_lists_impl);"
+        ),
+        "window.rs must install the empty-area context menu on sidebar_scroll"
+    );
+
+    for needle in [
+        "fn create_note_from_ctx(",
+        "fn create_folder_from_ctx(",
+        "pub fn cut_selected_items(",
+        "pub fn move_items_into(",
+        "pub fn install_empty_area_context_menu(",
+        "if st_rc.borrow().hovered_item.is_some() {",
+    ] {
+        assert!(
+            sidebar_src.contains(needle),
+            "sidebar.rs missing expected helper/guard: {needle}"
+        );
+    }
 }

@@ -15,8 +15,8 @@ use crate::state::{AppState, RefreshCallback, flush_active_note, now_unix};
 use crate::ui::editor::{build_editor_view, install_editor_css};
 use crate::ui::settings::build_settings_view;
 use crate::ui::sidebar::{
-    apply_nav_split_width, apply_overlay_split_width, handle_note_drop, populate_tree_level,
-    start_inline_rename,
+    apply_nav_split_width, apply_overlay_split_width, handle_note_drop,
+    install_empty_area_context_menu, populate_tree_level, start_inline_rename,
 };
 use crate::ui::trash::{
     build_trash_sort_popover, build_trash_view, refresh_trash_view, wire_trash_actions,
@@ -64,6 +64,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         selection_anchor: None,
         visible_order: Vec::new(),
         clipboard_items: Vec::new(),
+        clipboard_is_cut: false,
         undo_stack: Vec::new(),
         redo_stack: Vec::new(),
         pointer_in_sidebar: false,
@@ -701,6 +702,8 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         });
     }
 
+    install_empty_area_context_menu(&sidebar_scroll, &state, &refresh_lists_impl);
+
     let open_create_modal: Rc<dyn Fn(bool)> = {
         let state = Rc::clone(&state);
         let stack = stack.clone();
@@ -1315,13 +1318,18 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                         st.selected_items.insert(hk);
                     }
                 };
+                if key == gtk4::gdk::Key::x || key == gtk4::gdk::Key::X {
+                    select_hover_or_selection();
+                    crate::ui::sidebar::cut_selected_items(&state_k);
+                    return gtk4::glib::Propagation::Stop;
+                }
                 if key == gtk4::gdk::Key::c || key == gtk4::gdk::Key::C {
                     select_hover_or_selection();
                     crate::ui::sidebar::copy_selected_items(&state_k);
                     return gtk4::glib::Propagation::Stop;
                 }
                 if key == gtk4::gdk::Key::v || key == gtk4::gdk::Key::V {
-                    let (items, target) = {
+                    let (items, is_cut, target) = {
                         let st = state_k.borrow();
                         let target = match st.hovered_item.as_ref() {
                             Some((false, fid)) => Some(fid.clone()),
@@ -1335,9 +1343,20 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                                 .clone()
                                 .or_else(|| st.current_folder.clone()),
                         };
-                        (st.clipboard_items.clone(), target)
+                        (st.clipboard_items.clone(), st.clipboard_is_cut, target)
                     };
-                    if crate::ui::sidebar::paste_items_into(&state_k, &items, target) {
+                    let ok = if is_cut {
+                        let moved = crate::ui::sidebar::move_items_into(&state_k, &items, target);
+                        if moved {
+                            let mut st = state_k.borrow_mut();
+                            st.clipboard_items.clear();
+                            st.clipboard_is_cut = false;
+                        }
+                        moved
+                    } else {
+                        crate::ui::sidebar::paste_items_into(&state_k, &items, target)
+                    };
+                    if ok {
                         refresh_k();
                     }
                     return gtk4::glib::Propagation::Stop;

@@ -52,6 +52,7 @@ pub struct AppState {
     pub selection_anchor: Option<String>,
     pub visible_order: Vec<String>,
     pub clipboard_items: Vec<String>,
+    pub clipboard_is_cut: bool,
     pub undo_stack: Vec<SidebarAction>,
     pub redo_stack: Vec<SidebarAction>,
     pub pointer_in_sidebar: bool,

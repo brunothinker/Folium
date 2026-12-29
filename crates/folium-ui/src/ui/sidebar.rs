@@ -558,11 +558,136 @@ fn clone_folder_recursive(
     Some(new_id)
 }
 
+fn create_note_from_ctx(state: &Rc<RefCell<AppState>>, target_folder: Option<String>) -> bool {
+    let mut st = state.borrow_mut();
+    let is_pt = st.config.language.starts_with("pt");
+    let base_name = st.i18n.t("editor.untitled_note").to_string();
+    let Some(ref vault) = st.vault else {
+        return false;
+    };
+    let existing: Vec<String> = vault
+        .list_notes()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.folder_id == target_folder)
+        .map(|n| n.title)
+        .collect();
+    let name = unique_name(&existing, &base_name, false, is_pt);
+    let mut note = folium_core::Note::new(&name, now_unix());
+    note.folder_id = target_folder;
+    let id = note.id.clone();
+    if vault.save_note(&note).is_ok() {
+        st.undo_stack.push(crate::state::SidebarAction::Create {
+            note_ids: vec![id],
+            folder_ids: Vec::new(),
+        });
+        st.redo_stack.clear();
+        return true;
+    }
+    false
+}
+
+fn create_folder_from_ctx(state: &Rc<RefCell<AppState>>, target_folder: Option<String>) -> bool {
+    let mut st = state.borrow_mut();
+    let is_pt = st.config.language.starts_with("pt");
+    let base_name = st.i18n.t("home.new_folder").to_string();
+    let Some(ref vault) = st.vault else {
+        return false;
+    };
+    let existing: Vec<String> = vault
+        .load_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| f.parent_id == target_folder)
+        .map(|f| f.name)
+        .collect();
+    let name = unique_name(&existing, &base_name, false, is_pt);
+    if let Ok(folder) = vault.create_folder(&name, target_folder, now_unix()) {
+        st.undo_stack.push(crate::state::SidebarAction::Create {
+            note_ids: Vec::new(),
+            folder_ids: vec![folder.id],
+        });
+        st.redo_stack.clear();
+        return true;
+    }
+    false
+}
+
 pub fn copy_selected_items(state: &Rc<RefCell<AppState>>) {
     let mut st = state.borrow_mut();
     if !st.selected_items.is_empty() {
         st.clipboard_items = st.selected_items.iter().cloned().collect();
+        st.clipboard_is_cut = false;
     }
+}
+
+pub fn cut_selected_items(state: &Rc<RefCell<AppState>>) {
+    let mut st = state.borrow_mut();
+    if !st.selected_items.is_empty() {
+        st.clipboard_items = st.selected_items.iter().cloned().collect();
+        st.clipboard_is_cut = true;
+    }
+}
+
+pub fn move_items_into(
+    state: &Rc<RefCell<AppState>>,
+    items: &[String],
+    target_folder_id: Option<String>,
+) -> bool {
+    if items.is_empty() {
+        return false;
+    }
+    let st = state.borrow();
+    let Some(ref vault) = st.vault else {
+        return false;
+    };
+    let mut folders = vault.load_folders().unwrap_or_default();
+    let mut moves: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut folders_changed = false;
+
+    for raw in items {
+        if let Some(fid) = raw.strip_prefix("folder:") {
+            let inside_itself = target_folder_id
+                .as_deref()
+                .is_some_and(|t| is_descendant_folder(&folders, fid, t));
+            if inside_itself {
+                continue;
+            }
+            if let Some(f) = folders.iter_mut().find(|f| f.id == fid) {
+                let old_parent = f.parent_id.clone();
+                if old_parent != target_folder_id {
+                    f.parent_id = target_folder_id.clone();
+                    folders_changed = true;
+                    moves.push((
+                        format!("folder:{fid}"),
+                        old_parent,
+                        target_folder_id.clone(),
+                    ));
+                }
+            }
+        } else {
+            let nid = raw.strip_prefix("note:").unwrap_or(raw);
+            if let Ok(note) = vault.load_note(nid) {
+                let old_parent = note.folder_id.clone();
+                if old_parent != target_folder_id
+                    && vault
+                        .move_note_to_folder(nid, target_folder_id.clone(), now_unix())
+                        .is_ok()
+                {
+                    moves.push((format!("note:{nid}"), old_parent, target_folder_id.clone()));
+                }
+            }
+        }
+    }
+    if folders_changed {
+        let _ = vault.save_folders(&folders);
+    }
+    drop(st);
+    if !moves.is_empty() {
+        push_undo(state, crate::state::SidebarAction::Move { moves });
+        return true;
+    }
+    false
 }
 
 pub fn paste_items_into(
@@ -1218,17 +1343,172 @@ pub fn populate_tree_level(
             .margin_end(4)
             .build();
 
-        let (f_lbl_rename, f_lbl_delete, f_sc_rename, f_sc_delete) = {
+        let (
+            f_lbl_new_note,
+            f_lbl_new_folder,
+            f_sc_new_note,
+            f_sc_new_folder,
+            f_lbl_cut,
+            f_lbl_copy,
+            f_lbl_paste,
+            f_lbl_dup,
+            f_lbl_rename,
+            f_lbl_delete,
+            f_sc_rename,
+            f_sc_delete,
+        ) = {
             let st = state.borrow();
             (
+                st.i18n.t("home.new_note").to_string(),
+                st.i18n.t("home.new_folder").to_string(),
+                st.config.shortcuts.new_note.clone(),
+                st.config.shortcuts.new_folder.clone(),
+                st.i18n.t("ctx.cut").to_string(),
+                st.i18n.t("ctx.copy").to_string(),
+                st.i18n.t("ctx.paste").to_string(),
+                st.i18n.t("ctx.duplicate").to_string(),
                 st.i18n.t("ctx.rename").to_string(),
                 st.i18n.t("ctx.delete").to_string(),
                 st.config.shortcuts.rename.clone(),
                 st.config.shortcuts.delete.clone(),
             )
         };
+        let f_new_note_btn = make_ctx_item(&f_lbl_new_note, &f_sc_new_note);
+        let f_new_folder_btn = make_ctx_item(&f_lbl_new_folder, &f_sc_new_folder);
+        let f_cut_btn = make_ctx_item(&f_lbl_cut, "Ctrl+X");
+        let f_copy_btn = make_ctx_item(&f_lbl_copy, "Ctrl+C");
+        let f_paste_btn = make_ctx_item(&f_lbl_paste, "Ctrl+V");
+        let f_dup_btn = make_ctx_item(&f_lbl_dup, "Ctrl+D");
         let f_rename_btn = make_ctx_item(&f_lbl_rename, &f_sc_rename);
         let f_delete_btn = make_ctx_item(&f_lbl_delete, &f_sc_delete);
+
+        {
+            let st_nn = Rc::clone(state);
+            let rf_nn = Rc::clone(refresh_self);
+            let pop_nn = f_popover.clone();
+            let fid_nn = folder.id.clone();
+            f_new_note_btn.connect_clicked(move |_| {
+                pop_nn.popdown();
+                if create_note_from_ctx(&st_nn, Some(fid_nn.clone()))
+                    && let Some(ref f) = *rf_nn.borrow()
+                {
+                    f();
+                }
+            });
+        }
+        {
+            let st_nf = Rc::clone(state);
+            let rf_nf = Rc::clone(refresh_self);
+            let pop_nf = f_popover.clone();
+            let fid_nf = folder.id.clone();
+            f_new_folder_btn.connect_clicked(move |_| {
+                pop_nf.popdown();
+                if create_folder_from_ctx(&st_nf, Some(fid_nf.clone()))
+                    && let Some(ref f) = *rf_nf.borrow()
+                {
+                    f();
+                }
+            });
+        }
+        {
+            let st_ct = Rc::clone(state);
+            let pop_ct = f_popover.clone();
+            let k_ct = format!("folder:{}", folder.id);
+            f_cut_btn.connect_clicked(move |_| {
+                pop_ct.popdown();
+                let mut st = st_ct.borrow_mut();
+                if !st.selected_items.contains(&k_ct) {
+                    st.selected_items.clear();
+                    st.selected_items.insert(k_ct.clone());
+                }
+                st.clipboard_items = st.selected_items.iter().cloned().collect();
+                st.clipboard_is_cut = true;
+            });
+        }
+        {
+            let st_cp = Rc::clone(state);
+            let pop_cp = f_popover.clone();
+            let k_cp = format!("folder:{}", folder.id);
+            f_copy_btn.connect_clicked(move |_| {
+                pop_cp.popdown();
+                let mut st = st_cp.borrow_mut();
+                if !st.selected_items.contains(&k_cp) {
+                    st.selected_items.clear();
+                    st.selected_items.insert(k_cp.clone());
+                }
+                st.clipboard_items = st.selected_items.iter().cloned().collect();
+                st.clipboard_is_cut = false;
+            });
+        }
+        {
+            let st_ps = Rc::clone(state);
+            let rf_ps = Rc::clone(refresh_self);
+            let pop_ps = f_popover.clone();
+            let fid_ps = folder.id.clone();
+            f_paste_btn.connect_clicked(move |_| {
+                pop_ps.popdown();
+                let (items, is_cut) = {
+                    let st = st_ps.borrow();
+                    (st.clipboard_items.clone(), st.clipboard_is_cut)
+                };
+                let ok = if is_cut {
+                    let moved = move_items_into(&st_ps, &items, Some(fid_ps.clone()));
+                    if moved {
+                        let mut st = st_ps.borrow_mut();
+                        st.clipboard_items.clear();
+                        st.clipboard_is_cut = false;
+                    }
+                    moved
+                } else {
+                    paste_items_into(&st_ps, &items, Some(fid_ps.clone()))
+                };
+                if ok && let Some(ref f) = *rf_ps.borrow() {
+                    f();
+                }
+            });
+        }
+        {
+            let st_dp = Rc::clone(state);
+            let rf_dp = Rc::clone(refresh_self);
+            let pop_dp = f_popover.clone();
+            let k_dp = format!("folder:{}", folder.id);
+            f_dup_btn.connect_clicked(move |_| {
+                pop_dp.popdown();
+                {
+                    let mut st = st_dp.borrow_mut();
+                    if !st.selected_items.contains(&k_dp) {
+                        st.selected_items.clear();
+                        st.selected_items.insert(k_dp.clone());
+                    }
+                }
+                if duplicate_selected_items(&st_dp)
+                    && let Some(ref f) = *rf_dp.borrow()
+                {
+                    f();
+                }
+            });
+        }
+
+        f_box.append(&f_new_note_btn);
+        f_box.append(&f_new_folder_btn);
+        f_box.append(
+            &gtk4::Separator::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .margin_top(2)
+                .margin_bottom(2)
+                .build(),
+        );
+        f_box.append(&f_cut_btn);
+        f_box.append(&f_copy_btn);
+        f_box.append(&f_paste_btn);
+        f_box.append(&f_dup_btn);
+        f_box.append(
+            &gtk4::Separator::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .margin_top(2)
+                .margin_bottom(2)
+                .build(),
+        );
         f_box.append(&f_rename_btn);
         f_box.append(
             &gtk4::Separator::builder()
@@ -1489,14 +1769,31 @@ pub fn populate_tree_level(
             )
         };
 
-        let (lbl_copy, lbl_paste, lbl_dup) = {
+        let (
+            lbl_new_note,
+            lbl_new_folder,
+            sc_new_note,
+            sc_new_folder,
+            lbl_cut,
+            lbl_copy,
+            lbl_paste,
+            lbl_dup,
+        ) = {
             let st = state.borrow();
             (
+                st.i18n.t("home.new_note").to_string(),
+                st.i18n.t("home.new_folder").to_string(),
+                st.config.shortcuts.new_note.clone(),
+                st.config.shortcuts.new_folder.clone(),
+                st.i18n.t("ctx.cut").to_string(),
                 st.i18n.t("ctx.copy").to_string(),
                 st.i18n.t("ctx.paste").to_string(),
                 st.i18n.t("ctx.duplicate").to_string(),
             )
         };
+        let ctx_new_note_btn = make_ctx_item(&lbl_new_note, &sc_new_note);
+        let ctx_new_folder_btn = make_ctx_item(&lbl_new_folder, &sc_new_folder);
+        let ctx_cut_btn = make_ctx_item(&lbl_cut, "Ctrl+X");
         let ctx_copy_btn = make_ctx_item(&lbl_copy, "Ctrl+C");
         let ctx_paste_btn = make_ctx_item(&lbl_paste, "Ctrl+V");
         let ctx_dup_btn = make_ctx_item(&lbl_dup, "Ctrl+D");
@@ -1504,6 +1801,49 @@ pub fn populate_tree_level(
         let ctx_info_btn = make_ctx_item(&lbl_info, "Alt+Enter");
         let ctx_delete_btn = make_ctx_item(&lbl_delete, &sc_delete);
 
+        {
+            let st_nn = Rc::clone(state);
+            let rf_nn = Rc::clone(refresh_self);
+            let pop_nn = ctx_popover.clone();
+            let target_nn = note.folder_id.clone();
+            ctx_new_note_btn.connect_clicked(move |_| {
+                pop_nn.popdown();
+                if create_note_from_ctx(&st_nn, target_nn.clone())
+                    && let Some(ref f) = *rf_nn.borrow()
+                {
+                    f();
+                }
+            });
+        }
+        {
+            let st_nf = Rc::clone(state);
+            let rf_nf = Rc::clone(refresh_self);
+            let pop_nf = ctx_popover.clone();
+            let target_nf = note.folder_id.clone();
+            ctx_new_folder_btn.connect_clicked(move |_| {
+                pop_nf.popdown();
+                if create_folder_from_ctx(&st_nf, target_nf.clone())
+                    && let Some(ref f) = *rf_nf.borrow()
+                {
+                    f();
+                }
+            });
+        }
+        {
+            let st_ct = Rc::clone(state);
+            let pop_ct = ctx_popover.clone();
+            let k_ct = format!("note:{}", note.id);
+            ctx_cut_btn.connect_clicked(move |_| {
+                pop_ct.popdown();
+                let mut st = st_ct.borrow_mut();
+                if !st.selected_items.contains(&k_ct) {
+                    st.selected_items.clear();
+                    st.selected_items.insert(k_ct.clone());
+                }
+                st.clipboard_items = st.selected_items.iter().cloned().collect();
+                st.clipboard_is_cut = true;
+            });
+        }
         {
             let st_cp = Rc::clone(state);
             let pop_cp = ctx_popover.clone();
@@ -1517,6 +1857,7 @@ pub fn populate_tree_level(
                         st.selected_items.insert(k_cp.clone());
                     }
                     st.clipboard_items = st.selected_items.iter().cloned().collect();
+                    st.clipboard_is_cut = false;
                 }
             });
         }
@@ -1527,10 +1868,22 @@ pub fn populate_tree_level(
             let target_ps = note.folder_id.clone();
             ctx_paste_btn.connect_clicked(move |_| {
                 pop_ps.popdown();
-                let items = st_ps.borrow().clipboard_items.clone();
-                if paste_items_into(&st_ps, &items, target_ps.clone())
-                    && let Some(ref f) = *rf_ps.borrow()
-                {
+                let (items, is_cut) = {
+                    let st = st_ps.borrow();
+                    (st.clipboard_items.clone(), st.clipboard_is_cut)
+                };
+                let ok = if is_cut {
+                    let moved = move_items_into(&st_ps, &items, target_ps.clone());
+                    if moved {
+                        let mut st = st_ps.borrow_mut();
+                        st.clipboard_items.clear();
+                        st.clipboard_is_cut = false;
+                    }
+                    moved
+                } else {
+                    paste_items_into(&st_ps, &items, target_ps.clone())
+                };
+                if ok && let Some(ref f) = *rf_ps.borrow() {
                     f();
                 }
             });
@@ -1557,6 +1910,16 @@ pub fn populate_tree_level(
             });
         }
 
+        ctx_box.append(&ctx_new_note_btn);
+        ctx_box.append(&ctx_new_folder_btn);
+        ctx_box.append(
+            &gtk4::Separator::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .margin_top(2)
+                .margin_bottom(2)
+                .build(),
+        );
+        ctx_box.append(&ctx_cut_btn);
         ctx_box.append(&ctx_copy_btn);
         ctx_box.append(&ctx_paste_btn);
         ctx_box.append(&ctx_dup_btn);
@@ -1864,6 +2227,122 @@ pub fn populate_tree_level(
 
 pub const SIDEBAR_WIDTH_MIN: i32 = 300;
 pub const SIDEBAR_WIDTH_MAX: i32 = 480;
+
+pub fn install_empty_area_context_menu(
+    target: &impl IsA<gtk4::Widget>,
+    state: &Rc<RefCell<AppState>>,
+    refresh: &Rc<dyn Fn()>,
+) {
+    let popover = gtk4::Popover::builder()
+        .has_arrow(false)
+        .halign(gtk4::Align::Start)
+        .css_classes(["folium-menu"])
+        .build();
+    popover.set_parent(target);
+
+    let box_menu = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(2)
+        .margin_top(4)
+        .margin_bottom(4)
+        .margin_start(4)
+        .margin_end(4)
+        .build();
+
+    let (lbl_new_note, lbl_new_folder, sc_new_note, sc_new_folder, lbl_paste) = {
+        let st = state.borrow();
+        (
+            st.i18n.t("home.new_note").to_string(),
+            st.i18n.t("home.new_folder").to_string(),
+            st.config.shortcuts.new_note.clone(),
+            st.config.shortcuts.new_folder.clone(),
+            st.i18n.t("ctx.paste").to_string(),
+        )
+    };
+    let btn_new_note = make_ctx_item(&lbl_new_note, &sc_new_note);
+    let btn_new_folder = make_ctx_item(&lbl_new_folder, &sc_new_folder);
+    let btn_paste = make_ctx_item(&lbl_paste, "Ctrl+V");
+
+    {
+        let st_nn = Rc::clone(state);
+        let rf_nn = Rc::clone(refresh);
+        let pop_nn = popover.clone();
+        btn_new_note.connect_clicked(move |_| {
+            pop_nn.popdown();
+            let target_folder = st_nn.borrow().current_folder.clone();
+            if create_note_from_ctx(&st_nn, target_folder) {
+                rf_nn();
+            }
+        });
+    }
+    {
+        let st_nf = Rc::clone(state);
+        let rf_nf = Rc::clone(refresh);
+        let pop_nf = popover.clone();
+        btn_new_folder.connect_clicked(move |_| {
+            pop_nf.popdown();
+            let target_folder = st_nf.borrow().current_folder.clone();
+            if create_folder_from_ctx(&st_nf, target_folder) {
+                rf_nf();
+            }
+        });
+    }
+    {
+        let st_ps = Rc::clone(state);
+        let rf_ps = Rc::clone(refresh);
+        let pop_ps = popover.clone();
+        btn_paste.connect_clicked(move |_| {
+            pop_ps.popdown();
+            let (items, is_cut, target_folder) = {
+                let st = st_ps.borrow();
+                (
+                    st.clipboard_items.clone(),
+                    st.clipboard_is_cut,
+                    st.current_folder.clone(),
+                )
+            };
+            let ok = if is_cut {
+                let moved = move_items_into(&st_ps, &items, target_folder);
+                if moved {
+                    let mut st = st_ps.borrow_mut();
+                    st.clipboard_items.clear();
+                    st.clipboard_is_cut = false;
+                }
+                moved
+            } else {
+                paste_items_into(&st_ps, &items, target_folder)
+            };
+            if ok {
+                rf_ps();
+            }
+        });
+    }
+
+    box_menu.append(&btn_new_note);
+    box_menu.append(&btn_new_folder);
+    box_menu.append(
+        &gtk4::Separator::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .margin_top(2)
+            .margin_bottom(2)
+            .build(),
+    );
+    box_menu.append(&btn_paste);
+    popover.set_child(Some(&box_menu));
+
+    let right_click = gtk4::GestureClick::builder().button(3).build();
+    let st_rc = Rc::clone(state);
+    let pop_rc = popover.clone();
+    right_click.connect_pressed(move |_, _, x, y| {
+        if st_rc.borrow().hovered_item.is_some() {
+            return;
+        }
+        let rect = gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1);
+        pop_rc.set_pointing_to(Some(&rect));
+        pop_rc.popup();
+    });
+    target.add_controller(right_click);
+}
 
 /// Clamps and applies a fixed pixel width to an `OverlaySplitView` sidebar.
 pub fn apply_overlay_split_width(split: &adw::OverlaySplitView, width: i32) {
