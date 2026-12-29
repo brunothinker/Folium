@@ -1598,6 +1598,66 @@ fn ensure_table_css() {
     });
 }
 
+/// Updates changed cell buffers in place when both blocks are tables with identical dimensions.
+/// Returns `false` if the table must be recreated (dimension mismatch or missing live widget).
+pub fn patch_table_cells_in_place(
+    anchor: &gtk4::TextChildAnchor,
+    old_block: &Block,
+    new_block: &Block,
+) -> bool {
+    let (
+        Block::Table {
+            rows: old_rows,
+            align: old_align,
+            ..
+        },
+        Block::Table {
+            rows: new_rows,
+            align: new_align,
+            ..
+        },
+    ) = (old_block, new_block)
+    else {
+        return false;
+    };
+
+    if old_rows.len() != new_rows.len()
+        || old_rows
+            .iter()
+            .zip(new_rows.iter())
+            .any(|(a, b)| a.len() != b.len())
+    {
+        return false;
+    }
+
+    let key = anchor_key(anchor);
+    let Some(live) = LIVE_TABLES.with(|m| m.borrow().get(&key).cloned()) else {
+        return false;
+    };
+
+    if old_align != new_align {
+        *live.align.borrow_mut() = *new_align;
+        let iw = *live.inner_width.borrow();
+        apply_table_alignment(&live.wrapper, &live.grid, *new_align, iw);
+    }
+
+    let cells = live.cells.borrow();
+    for (r, (o_row, n_row)) in old_rows.iter().zip(new_rows.iter()).enumerate() {
+        for (c, (o_cell, n_cell)) in o_row.iter().zip(n_row.iter()).enumerate() {
+            if o_cell != n_cell
+                && let Some(buf) = cells.get(r).and_then(|row| row.get(c))
+            {
+                let mut s = buf.start_iter();
+                let mut e = buf.end_iter();
+                buf.delete(&mut s, &mut e);
+                let mut iter = buf.start_iter();
+                super::insert_spans(buf, &mut iter, &n_cell.spans);
+            }
+        }
+    }
+    true
+}
+
 /// Attaches interactive table widgets to any `block:table` anchors in `text_view`.
 pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
     ensure_table_css();

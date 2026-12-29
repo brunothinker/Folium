@@ -399,3 +399,88 @@ fn scale_list_tags_and_save_preserve_tabs() {
         other => panic!("Expected Paragraph, got {other:?}"),
     }
 }
+
+#[gtk4::test]
+fn patch_buffer_blocks_preserves_table_anchor_on_text_edit() {
+    let initial = vec![
+        Block::Table {
+            rows: vec![vec![folium_core::TableCell::default()]],
+            align: TextAlign::Left,
+            has_header: false,
+        },
+        Block::Paragraph {
+            spans: vec![Span {
+                text: "before".to_string(),
+                ..Default::default()
+            }],
+            align: TextAlign::Left,
+        },
+    ];
+    let updated = vec![
+        initial[0].clone(),
+        Block::Paragraph {
+            spans: vec![Span {
+                text: "after".to_string(),
+                ..Default::default()
+            }],
+            align: TextAlign::Left,
+        },
+    ];
+
+    let buf = TextBuffer::new(None);
+    init_tag_table(&buf.tag_table());
+    load_blocks_into_buffer(&buf, &initial);
+
+    let anchor_before = buf
+        .iter_at_line(0)
+        .and_then(|it| it.child_anchor())
+        .expect("table anchor must exist before patch");
+
+    patch_buffer_blocks(&buf, &initial, &updated);
+
+    let anchor_after = buf
+        .iter_at_line(0)
+        .and_then(|it| it.child_anchor())
+        .expect("table anchor must exist after patch");
+    assert_eq!(
+        anchor_before, anchor_after,
+        "text edit outside table must preserve the existing TextChildAnchor"
+    );
+
+    let line1 = buf.iter_at_line(1).unwrap();
+    let mut line1_end = line1;
+    line1_end.forward_to_line_end();
+    assert_eq!(buf.text(&line1, &line1_end, true).as_str(), "after");
+}
+
+#[gtk4::test]
+fn patch_buffer_blocks_falls_back_on_structural_change() {
+    let initial = vec![Block::Paragraph {
+        spans: vec![Span {
+            text: "only text".to_string(),
+            ..Default::default()
+        }],
+        align: TextAlign::Left,
+    }];
+    let with_table = vec![
+        Block::Table {
+            rows: vec![vec![folium_core::TableCell::default()]],
+            align: TextAlign::Left,
+            has_header: false,
+        },
+        initial[0].clone(),
+    ];
+
+    let buf = TextBuffer::new(None);
+    init_tag_table(&buf.tag_table());
+    load_blocks_into_buffer(&buf, &initial);
+
+    patch_buffer_blocks(&buf, &initial, &with_table);
+    assert!(
+        buf.iter_at_line(0)
+            .and_then(|it| it.child_anchor())
+            .is_some(),
+        "structural patch adding a table must create its anchor"
+    );
+    assert_eq!(buf.line_count(), 2);
+}

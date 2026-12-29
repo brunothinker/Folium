@@ -205,6 +205,7 @@ Rules that must keep holding:
 - Maintains `SHARED_RICH_CLIPBOARD` for copying/pasting rich blocks (including tables) between cells and the main editor.
 - Exposes `is_table_line` to distinguish table anchors from dividers.
 - `load_blocks_into_buffer` inserts `Block::Table` anchors without a trailing `\n` to prevent cumulative blank lines across undo/redo roundtrips.
+- `patch_buffer_blocks` diffs `current` vs `target` by common prefix/suffix, patching changed table cells in place (`table::patch_table_cells_in_place`) when dimensions match, replacing only changed text lines when no tables are touched (preserving existing `TextChildAnchor`s), and falling back to `load_blocks_into_buffer` for structural changes.
 
 </details>
 
@@ -380,7 +381,7 @@ Rules that must keep holding:
 <details>
 <summary><code>folium-ui/src/buffer_adapter/tests.rs</code>: editor and blocks</summary>
 
-- Style and block roundtrips (including table roundtrips without extra newlines), `is_table_line` vs divider distinction, list block indent/outdent and hidden tabs (`list-tab:N`, `list-tab:hidden`), `scale_list_tags` + save tab preservation, lists, links, and copy/paste.
+- Style and block roundtrips (including table roundtrips without extra newlines), incremental `patch_buffer_blocks` anchor preservation and structural fallback, `is_table_line` vs divider distinction, list block indent/outdent and hidden tabs (`list-tab:N`, `list-tab:hidden`), `scale_list_tags` + save tab preservation, lists, links, and copy/paste.
 
 </details>
 

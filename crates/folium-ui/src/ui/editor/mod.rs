@@ -260,13 +260,13 @@ pub fn build_editor_view(
             let prev = us.borrow_mut().pop();
             if let Some(blocks) = prev {
                 let current = buffer_adapter::save_buffer_to_blocks(&buf);
-                rs.borrow_mut().push(current);
+                rs.borrow_mut().push(current.clone());
                 let old_text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), false)
                     .to_string();
                 let saved_scroll = find_scrolled(&tv).map(|sw| sw.vadjustment().value());
                 *flag.borrow_mut() = true;
-                buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                buffer_adapter::patch_buffer_blocks(&buf, &current, &blocks);
                 sync_dividers_now(&tv);
                 let new_text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), false)
@@ -317,13 +317,13 @@ pub fn build_editor_view(
             let next = rs.borrow_mut().pop();
             if let Some(blocks) = next {
                 let current = buffer_adapter::save_buffer_to_blocks(&buf);
-                us.borrow_mut().push(current);
+                us.borrow_mut().push(current.clone());
                 let old_text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), false)
                     .to_string();
                 let saved_scroll = find_scrolled(&tv).map(|sw| sw.vadjustment().value());
                 *flag.borrow_mut() = true;
-                buffer_adapter::load_blocks_into_buffer(&buf, &blocks);
+                buffer_adapter::patch_buffer_blocks(&buf, &current, &blocks);
                 sync_dividers_now(&tv);
                 let new_text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), false)

@@ -1047,6 +1047,143 @@ pub fn toggle_numbered_list(buffer: &TextBuffer) {
     buffer.end_user_action();
 }
 
+fn block_line_count(block: &Block) -> i32 {
+    match block {
+        Block::Code { code, .. } => code.lines().count().max(1) as i32,
+        Block::Image { .. } => 0,
+        _ => 1,
+    }
+}
+
+/// Incrementally patches `buffer` from `current` to `target` without destroying unchanged
+/// table widgets. Falls back to `load_blocks_into_buffer` for structural table changes.
+pub fn patch_buffer_blocks(buffer: &TextBuffer, current: &[Block], target: &[Block]) {
+    let mut prefix = 0usize;
+    while prefix < current.len() && prefix < target.len() && current[prefix] == target[prefix] {
+        prefix += 1;
+    }
+    if prefix == current.len() && current.len() == target.len() {
+        return;
+    }
+
+    let mut suffix = 0usize;
+    while suffix < current.len() - prefix
+        && suffix < target.len() - prefix
+        && current[current.len() - 1 - suffix] == target[target.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let old_mid = &current[prefix..current.len() - suffix];
+    let new_mid = &target[prefix..target.len() - suffix];
+
+    // Fast path 1: single table edited in place with identical dimensions.
+    if old_mid.len() == 1
+        && new_mid.len() == 1
+        && matches!(old_mid[0], Block::Table { .. })
+        && matches!(new_mid[0], Block::Table { .. })
+    {
+        let start_line: i32 = current[..prefix].iter().map(block_line_count).sum();
+        if let Some(iter) = buffer.iter_at_line(start_line)
+            && let Some(anchor) = iter.child_anchor()
+            && table::patch_table_cells_in_place(&anchor, &old_mid[0], &new_mid[0])
+        {
+            return;
+        }
+    }
+
+    // Fast path 2: no tables touched in the changed range; replace only the changed text lines.
+    let touches_table = old_mid
+        .iter()
+        .chain(new_mid.iter())
+        .any(|b| matches!(b, Block::Table { .. }));
+    if !touches_table && !old_mid.is_empty() && !new_mid.is_empty() {
+        let start_line: i32 = current[..prefix].iter().map(block_line_count).sum();
+        let old_lines: i32 = old_mid.iter().map(block_line_count).sum();
+        let end_line = start_line + old_lines;
+
+        IS_LOADING_BUFFER.with(|c| c.set(true));
+        if let Some(mut s) = buffer.iter_at_line(start_line) {
+            let mut e = buffer
+                .iter_at_line(end_line)
+                .unwrap_or_else(|| buffer.end_iter());
+            let had_trailing_nl =
+                e.offset() < buffer.end_iter().offset() || (end_line < buffer.line_count());
+            if had_trailing_nl {
+                e.backward_char();
+            }
+            buffer.delete(&mut s, &mut e);
+
+            let table = buffer.tag_table();
+            let mut iter = s;
+            let mut num_index = 1usize;
+            for (idx, block) in new_mid.iter().enumerate() {
+                if idx > 0 {
+                    buffer.insert(&mut iter, "\n");
+                }
+                let line_start_offset = iter.offset();
+                if !matches!(block, Block::NumberedItem { .. }) {
+                    num_index = 1;
+                }
+                match block {
+                    Block::Paragraph { align, spans } => {
+                        insert_spans(buffer, &mut iter, spans);
+                        let line_start = buffer.iter_at_offset(line_start_offset);
+                        let align_tag = match align {
+                            TextAlign::Left => None,
+                            TextAlign::Center => table.lookup("align:center"),
+                            TextAlign::Right => table.lookup("align:right"),
+                            TextAlign::Justify => table.lookup("align:justify"),
+                        };
+                        if let Some(tag) = align_tag {
+                            buffer.apply_tag(&tag, &line_start, &iter);
+                        }
+                    }
+                    Block::BulletItem { spans } => {
+                        insert_marker(buffer, &mut iter, "• ", spans);
+                        insert_spans(buffer, &mut iter, spans);
+                    }
+                    Block::NumberedItem { spans } => {
+                        let marker = format!("{num_index}. ");
+                        num_index += 1;
+                        insert_marker(buffer, &mut iter, &marker, spans);
+                        insert_spans(buffer, &mut iter, spans);
+                    }
+                    Block::ChecklistItem { checked, spans } => {
+                        let marker = if *checked { "☑ " } else { "☐ " };
+                        insert_marker(buffer, &mut iter, marker, spans);
+                        insert_spans(buffer, &mut iter, spans);
+                    }
+                    Block::Quote { spans } => {
+                        insert_spans(buffer, &mut iter, spans);
+                        let line_start = buffer.iter_at_offset(line_start_offset);
+                        if let Some(tag) = table.lookup("block:quote") {
+                            buffer.apply_tag(&tag, &line_start, &iter);
+                        }
+                    }
+                    Block::Code { code, .. } => {
+                        buffer.insert(&mut iter, code);
+                        let line_start = buffer.iter_at_offset(line_start_offset);
+                        if let Some(tag) = table.lookup("block:code") {
+                            buffer.apply_tag(&tag, &line_start, &iter);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for line in start_line..start_line + new_mid.iter().map(block_line_count).sum::<i32>() {
+                sync_list_tab_indent_on_line(buffer, line);
+            }
+            IS_LOADING_BUFFER.with(|c| c.set(false));
+            return;
+        }
+        IS_LOADING_BUFFER.with(|c| c.set(false));
+    }
+
+    // Fallback: structural change (inserted/deleted/resized table).
+    load_blocks_into_buffer(buffer, target);
+}
+
 /// Loads `Block` entries into the `TextBuffer`, preserving inline styles and alignment.
 pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
     IS_LOADING_BUFFER.with(|c| c.set(true));
