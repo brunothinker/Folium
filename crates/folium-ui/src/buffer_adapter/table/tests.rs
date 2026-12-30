@@ -184,7 +184,7 @@ fn delete_vs_backspace_and_cut_undo_invariants() {
         "\n",
         include_str!("../../ui/editor/clipboard_keys.rs")
     );
-    let ba_src = include_str!("../../buffer_adapter.rs");
+    let ba_src = include_str!("../links_dividers.rs");
 
     // buffer_adapter must distinguish tables from dividers
     assert!(
