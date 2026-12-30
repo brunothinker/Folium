@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 
 use crate::i18n::I18n;
 
-type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+use super::RebuildFn;
 
 /// Builds the bottom-bar in-note find widget (`Ctrl+F`) operating on the active note's TextBuffer.
 pub fn build_find_bar(

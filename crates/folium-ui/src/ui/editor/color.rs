@@ -8,7 +8,7 @@ use libadwaita::prelude::*;
 use crate::buffer_adapter::{self, ActiveFormat};
 use crate::i18n::I18n;
 
-type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+use super::RebuildFn;
 type ApplyColorFn = Rc<dyn Fn(bool, &str)>;
 
 /// Builds the foreground and background color menu buttons with recent colors,

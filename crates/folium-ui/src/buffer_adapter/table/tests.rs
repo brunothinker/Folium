@@ -116,7 +116,13 @@ fn multiselect_formatting_ignores_empty_cells_and_preserves_selection() {
         "\n",
         include_str!("widget.rs")
     );
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+    );
 
     // toggle_tag_on_targets must filter out empty cells before computing `any_missing`
     let toggle_fn = table_src
@@ -169,7 +175,15 @@ fn delete_vs_backspace_and_cut_undo_invariants() {
         "\n",
         include_str!("widget.rs")
     );
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+        "\n",
+        include_str!("../../ui/editor/history.rs"),
+        "\n",
+        include_str!("../../ui/editor/clipboard_keys.rs")
+    );
     let ba_src = include_str!("../../buffer_adapter.rs");
 
     // buffer_adapter must distinguish tables from dividers
@@ -268,7 +282,15 @@ fn unified_debounced_undo_invariants() {
         "\n",
         include_str!("widget.rs")
     );
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+        "\n",
+        include_str!("../../ui/editor/history.rs"),
+        "\n",
+        include_str!("../../ui/editor/clipboard_keys.rs")
+    );
 
     // Both make_cell_view and rebuild_grid must disable GTK's native per-cell undo
     let disabled_undo = table_src
@@ -281,7 +303,9 @@ fn unified_debounced_undo_invariants() {
 
     // Table edits must flow through the debounced schedule_snapshot, not raw record_snapshot
     assert!(
-        editor_src.contains("buffer_adapter::table::set_on_change(Rc::clone(&schedule_snapshot));"),
+        editor_src.contains(
+            "buffer_adapter::table::set_on_change(Rc::clone(&history.schedule_snapshot));"
+        ),
         "editor/mod.rs must wire table::set_on_change to schedule_snapshot"
     );
     assert!(
@@ -292,7 +316,13 @@ fn unified_debounced_undo_invariants() {
 
 #[test]
 fn editor_viewport_disables_scroll_to_focus() {
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+    );
     assert!(
         editor_src.contains("vp.set_scroll_to_focus(false);"),
         "editor ScrolledWindow Viewport must disable scroll_to_focus to prevent jumping to top on focus"
@@ -314,7 +344,15 @@ fn backspace_clears_text_selection_and_selected_table_lines() {
         "\n",
         include_str!("widget.rs")
     );
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+        "\n",
+        include_str!("../../ui/editor/history.rs"),
+        "\n",
+        include_str!("../../ui/editor/clipboard_keys.rs")
+    );
 
     // clear_selected_cells must check active cell text selection before clearing whole cells
     let clear_fn = table_src
@@ -358,7 +396,13 @@ fn table_alignment_menu_and_layout_invariants() {
         "\n",
         include_str!("widget.rs")
     );
-    let editor_src = include_str!("../../ui/editor/mod.rs");
+    let editor_src = concat!(
+        include_str!("../../ui/editor/mod.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_font.rs"),
+        "\n",
+        include_str!("../../ui/editor/toolbar_blocks.rs"),
+    );
 
     // Submenu must use i18n locale keys (no hardcoded labels)
     for key in [
