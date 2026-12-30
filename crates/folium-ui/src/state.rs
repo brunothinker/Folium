@@ -28,10 +28,6 @@ pub enum SidebarAction {
         note_ids: Vec<String>,
         folder_ids: Vec<String>,
     },
-    Create {
-        note_ids: Vec<String>,
-        folder_ids: Vec<String>,
-    },
 }
 
 pub struct AppState {

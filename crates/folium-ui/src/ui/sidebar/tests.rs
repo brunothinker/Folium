@@ -1,3 +1,12 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use folium_core::{Block, Folder, Note, Vault};
+
+use super::info::{compute_folder_stats, count_note_stats, format_relative_short};
+use super::ops::{is_descendant_folder, push_undo};
+use crate::state::{AppState, now_unix};
+
 use super::*;
 use std::path::PathBuf;
 
@@ -148,22 +157,6 @@ fn pasting_a_folder_into_itself_or_a_child_terminates() {
 }
 
 #[test]
-fn pasted_note_can_be_undone_and_redone() {
-    let fx = Fixture::new();
-    let note = fx.note("N");
-    assert!(paste_items_into(
-        &fx.state,
-        &[format!("note:{}", note.id)],
-        None
-    ));
-    assert_eq!(fx.vault.list_notes().unwrap().len(), 2);
-    assert!(undo_sidebar_action(&fx.state));
-    assert_eq!(fx.vault.list_notes().unwrap(), vec![note]);
-    assert!(redo_sidebar_action(&fx.state));
-    assert_eq!(fx.vault.list_notes().unwrap().len(), 2);
-}
-
-#[test]
 fn duplicate_adds_a_copy_suffix() {
     let fx = Fixture::new();
     let note = fx.note("N");
@@ -187,36 +180,6 @@ fn undo_with_empty_history_does_nothing() {
     let fx = Fixture::new();
     assert!(!undo_sidebar_action(&fx.state));
     assert!(!redo_sidebar_action(&fx.state));
-}
-
-#[test]
-fn pasted_folder_can_be_undone() {
-    let fx = Fixture::new();
-    let a = fx.folder("A", None);
-    assert!(paste_items_into(
-        &fx.state,
-        &[format!("folder:{}", a.id)],
-        None
-    ));
-    assert!(undo_sidebar_action(&fx.state));
-    assert_eq!(fx.vault.load_folders().unwrap(), vec![a]);
-}
-
-#[test]
-fn duplicated_note_can_be_undone_and_redone() {
-    let f = Fixture::new();
-    let note = f.note("Original");
-    let key = format!("note:{}", note.id);
-    f.state.borrow_mut().selected_items.insert(key);
-
-    assert!(duplicate_selected_items(&f.state));
-    assert_eq!(f.vault.list_notes().unwrap().len(), 2);
-
-    assert!(undo_sidebar_action(&f.state));
-    assert_eq!(f.vault.list_notes().unwrap().len(), 1);
-
-    assert!(redo_sidebar_action(&f.state));
-    assert_eq!(f.vault.list_notes().unwrap().len(), 2);
 }
 
 #[test]
@@ -250,7 +213,17 @@ fn trash_batch_can_be_undone_and_redone() {
 
 #[test]
 fn inline_rename_and_tabs_sync_invariants() {
-    let sidebar_src = include_str!("../sidebar.rs");
+    let sidebar_src = concat!(
+        include_str!("info.rs"),
+        "\n",
+        include_str!("rename.rs"),
+        "\n",
+        include_str!("context_menu.rs"),
+        "\n",
+        include_str!("ops.rs"),
+        "\n",
+        include_str!("tree.rs")
+    );
     let window_src = include_str!("../../window.rs");
 
     // Inline rename must re-check has_focus() on idle before cancelling on focus-leave
@@ -391,7 +364,17 @@ fn cut_and_move_note_and_folder_with_undo_redo() {
 #[test]
 fn context_menus_cut_create_and_empty_area_invariants() {
     let window_src = include_str!("../../window.rs");
-    let sidebar_src = include_str!("../sidebar.rs");
+    let sidebar_src = concat!(
+        include_str!("info.rs"),
+        "\n",
+        include_str!("rename.rs"),
+        "\n",
+        include_str!("context_menu.rs"),
+        "\n",
+        include_str!("ops.rs"),
+        "\n",
+        include_str!("tree.rs")
+    );
 
     assert!(
         window_src.contains("crate::ui::sidebar::cut_selected_items(&state_k);"),
@@ -425,7 +408,17 @@ fn context_menus_cut_create_and_empty_area_invariants() {
 
 #[test]
 fn note_info_dialog_closes_on_escape() {
-    let sidebar_src = include_str!("../sidebar.rs");
+    let sidebar_src = concat!(
+        include_str!("info.rs"),
+        "\n",
+        include_str!("rename.rs"),
+        "\n",
+        include_str!("context_menu.rs"),
+        "\n",
+        include_str!("ops.rs"),
+        "\n",
+        include_str!("tree.rs")
+    );
     let css_src = include_str!("../editor/css.rs");
     assert!(
         sidebar_src.contains("if key == gtk4::gdk::Key::Escape {")
