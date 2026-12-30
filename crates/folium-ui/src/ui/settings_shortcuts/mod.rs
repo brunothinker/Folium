@@ -1,3 +1,5 @@
+mod modal;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -8,60 +10,7 @@ use libadwaita as adw;
 use libadwaita::prelude::*;
 
 use crate::i18n::I18n;
-use crate::shortcuts::format_captured_shortcut;
 use crate::state::AppState;
-
-fn hide_all_shortcut_reload_buttons(root: &gtk4::Widget) {
-    if root.widget_name() == "shortcut-reload-btn" {
-        root.set_visible(false);
-        root.set_sensitive(false);
-    }
-    let mut child = root.first_child();
-    while let Some(w) = child {
-        hide_all_shortcut_reload_buttons(&w);
-        child = w.next_sibling();
-    }
-}
-
-fn set_modal_conflict(win: &adw::Window, msg: Option<&str>) {
-    let Some(root) = win.content() else {
-        return;
-    };
-    let container = root
-        .clone()
-        .downcast::<adw::ToolbarView>()
-        .ok()
-        .and_then(|tv| tv.content())
-        .unwrap_or(root);
-    let Ok(vbox) = container.downcast::<gtk4::Box>() else {
-        return;
-    };
-    let mut child = vbox.first_child();
-    while let Some(w) = child {
-        if w.widget_name() == "shortcut-conflict-label"
-            && let Ok(lbl) = w.clone().downcast::<gtk4::Label>()
-        {
-            if let Some(text) = msg {
-                lbl.set_label(text);
-                lbl.set_visible(true);
-            } else {
-                lbl.set_visible(false);
-            }
-            return;
-        }
-        child = w.next_sibling();
-    }
-    if let Some(text) = msg {
-        let lbl = gtk4::Label::builder()
-            .name("shortcut-conflict-label")
-            .label(text)
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["caption", "error"])
-            .build();
-        vbox.append(&lbl);
-    }
-}
 
 /// Builds the Shortcuts preferences page with live editing, conflict checks, and reset.
 pub fn build_shortcuts_page(
@@ -107,7 +56,7 @@ pub fn build_shortcuts_page(
     let sc_redo_val = Rc::new(RefCell::new(sc_init.redo));
     let sc_editor_delete_val = Rc::new(RefCell::new(sc_init.editor_delete));
 
-    let all_shortcuts: Vec<(&'static str, String, Rc<RefCell<String>>, ShortcutScope)> = vec![
+    let all_shortcuts: Rc<Vec<modal::ShortcutEntry>> = Rc::new(vec![
         (
             "rename",
             i18n.t("settings.shortcut_rename").to_string(),
@@ -204,7 +153,7 @@ pub fn build_shortcuts_page(
             Rc::clone(&sc_redo_val),
             ShortcutScope::Editor,
         ),
-    ];
+    ]);
 
     let save_shortcuts_now: Rc<dyn Fn()> = Rc::new({
         let state_sc = Rc::clone(state);
@@ -266,190 +215,19 @@ pub fn build_shortcuts_page(
     let confirm_label = i18n.t("settings.confirm").to_string();
     let conflict_tpl = i18n.t("settings.shortcut_conflict").to_string();
 
-    let open_shortcut_modal = {
-        let parent_win = window.clone();
-        Rc::new(
-            move |action_label: String,
-                  value_rc: Rc<RefCell<String>>,
-                  btn_ref: gtk4::Button,
-                  save_fn: Rc<dyn Fn()>| {
-                let dlg = adw::Window::builder()
-                    .title(format!("{modal_title_prefix} - {action_label}"))
-                    .transient_for(&parent_win)
-                    .modal(true)
-                    .default_width(420)
-                    .resizable(false)
-                    .build();
-
-                let dlg_toolbar = adw::ToolbarView::new();
-                let dlg_header = adw::HeaderBar::builder()
-                    .show_start_title_buttons(false)
-                    .show_end_title_buttons(false)
-                    .build();
-                let cancel_btn = gtk4::Button::builder().label(&cancel_label).build();
-                let confirm_btn = gtk4::Button::builder()
-                    .label(&confirm_label)
-                    .css_classes(["suggested-action"])
-                    .sensitive(false)
-                    .build();
-                dlg_header.pack_start(&cancel_btn);
-                dlg_header.pack_end(&confirm_btn);
-                dlg_toolbar.add_top_bar(&dlg_header);
-
-                let content = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Vertical)
-                    .spacing(16)
-                    .margin_top(20)
-                    .margin_bottom(24)
-                    .margin_start(24)
-                    .margin_end(24)
-                    .build();
-
-                let desc = gtk4::Label::builder()
-                    .label(&modal_desc)
-                    .wrap(true)
-                    .xalign(0.0)
-                    .css_classes(["dim-label"])
-                    .build();
-
-                let current = value_rc.borrow().clone();
-                let preview_label = gtk4::Label::builder()
-                    .label(if current.trim().is_empty() {
-                        waiting_keys_label.as_str()
-                    } else {
-                        &current
-                    })
-                    .css_classes(["title-2"])
-                    .halign(gtk4::Align::Center)
-                    .valign(gtk4::Align::Center)
-                    .margin_top(18)
-                    .margin_bottom(18)
-                    .margin_start(16)
-                    .margin_end(16)
-                    .build();
-
-                let preview_box = gtk4::Box::builder()
-                    .orientation(gtk4::Orientation::Vertical)
-                    .css_classes(["card"])
-                    .halign(gtk4::Align::Fill)
-                    .build();
-                preview_box.append(&preview_label);
-
-                let hint = gtk4::Label::builder()
-                    .label(&modal_hint)
-                    .wrap(true)
-                    .xalign(0.0)
-                    .css_classes(["caption", "dim-label"])
-                    .build();
-
-                content.append(&desc);
-                content.append(&preview_box);
-                let conflict_label = gtk4::Label::builder()
-                    .wrap(true)
-                    .xalign(0.0)
-                    .css_classes(["caption", "error"])
-                    .visible(false)
-                    .build();
-                content.append(&conflict_label);
-                content.append(&hint);
-                dlg_toolbar.set_content(Some(&content));
-                dlg.set_content(Some(&dlg_toolbar));
-
-                let captured: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-
-                let key_ctrl = gtk4::EventControllerKey::new();
-                key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
-                {
-                    let d = dlg.clone();
-                    let cap = Rc::clone(&captured);
-                    let lbl = preview_label.clone();
-                    let all_shortcuts = all_shortcuts.clone();
-                    let ok_btn = confirm_btn.clone();
-                    let conflict_tpl = conflict_tpl.clone();
-                    key_ctrl.connect_key_pressed(move |_, key, _, mods| {
-                        if key == gtk4::gdk::Key::Escape {
-                            d.close();
-                            return gtk4::glib::Propagation::Stop;
-                        }
-                        if let Some(formatted) = format_captured_shortcut(key, mods) {
-                            let entries_owned: Vec<(&str, String, ShortcutScope)> = all_shortcuts
-                                .iter()
-                                .map(|(id, _, rc, scope)| (*id, rc.borrow().clone(), *scope))
-                                .collect();
-                            let entries_ref: Vec<(&str, &str, ShortcutScope)> = entries_owned
-                                .iter()
-                                .map(|(id, expr, scope)| (*id, expr.as_str(), *scope))
-                                .collect();
-                            let (current_id, current_scope) = all_shortcuts
-                                .iter()
-                                .find(|(_, label, _, _)| label == &action_label)
-                                .map(|(id, _, _, scope)| (*id, *scope))
-                                .unwrap_or(("", ShortcutScope::Editor));
-                            let conflict_name = crate::shortcuts::find_shortcut_conflict_in_scope(
-                                &entries_ref,
-                                current_id,
-                                current_scope,
-                                &formatted,
-                            )
-                            .and_then(|cid| {
-                                all_shortcuts
-                                    .iter()
-                                    .find(|(id, _, _, _)| *id == cid)
-                                    .map(|(_, label, _, _)| label.clone())
-                            });
-                            lbl.set_label(&formatted);
-                            if let Some(other_fn) = conflict_name {
-                                *cap.borrow_mut() = None;
-                                ok_btn.set_sensitive(false);
-                                set_modal_conflict(
-                                    &d,
-                                    Some(
-                                        &conflict_tpl
-                                            .replace("{shortcut}", &formatted)
-                                            .replace("{action}", &other_fn),
-                                    ),
-                                );
-                            } else {
-                                *cap.borrow_mut() = Some(formatted);
-                                ok_btn.set_sensitive(true);
-                                conflict_label.set_visible(false);
-                                set_modal_conflict(&d, None);
-                            }
-                        }
-                        gtk4::glib::Propagation::Stop
-                    });
-                }
-                dlg.add_controller(key_ctrl);
-
-                {
-                    let d = dlg.clone();
-                    cancel_btn.connect_clicked(move |_| d.close());
-                }
-                {
-                    let d = dlg.clone();
-                    let cap = Rc::clone(&captured);
-                    let val = Rc::clone(&value_rc);
-                    let b = btn_ref.clone();
-                    let save = Rc::clone(&save_fn);
-                    confirm_btn.connect_clicked(move |_| {
-                        if let Some(new_sc) = cap.borrow().clone() {
-                            *val.borrow_mut() = new_sc.clone();
-                            if new_sc.is_empty() {
-                                b.remove_css_class("suggested-action");
-                            } else {
-                                b.add_css_class("suggested-action");
-                            }
-                            b.set_label(&new_sc);
-                            save();
-                        }
-                        d.close();
-                    });
-                }
-
-                dlg.present();
-            },
-        )
-    };
+    let open_shortcut_modal = modal::build_shortcut_modal_opener(
+        window,
+        Rc::clone(&all_shortcuts),
+        modal::ShortcutModalLabels {
+            title_prefix: modal_title_prefix,
+            desc: modal_desc,
+            waiting_keys: waiting_keys_label,
+            hint: modal_hint,
+            cancel: cancel_label,
+            confirm: confirm_label,
+            conflict_tpl,
+        },
+    );
 
     let set_tooltip = i18n.t("settings.shortcut_set_tooltip");
     let remove_tooltip = i18n.t("settings.shortcut_remove_tooltip");
@@ -934,8 +712,8 @@ pub fn build_shortcuts_page(
                         *val.borrow_mut() = new_label.clone();
                         btn.remove_css_class("suggested-action");
                         btn.set_label(new_label);
-                        hide_all_shortcut_reload_buttons(page_ref_inner.upcast_ref());
                     }
+                    modal::hide_all_shortcut_reload_buttons(page_ref_inner.upcast_ref());
                     save_fn();
                 }
             });
