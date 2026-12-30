@@ -1434,8 +1434,9 @@ fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
     None
 }
 
-/// Serializes the `TextBuffer` into `Vec<Block>` using tag-toggle line sweeps.
-pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
+/// Serializes the `TextBuffer` into `Vec<Block>`, returning `Err(line)` if a
+/// `block:table` line fails to resolve to a live or pending table block.
+pub fn try_save_buffer_to_blocks(buffer: &TextBuffer) -> Result<Vec<Block>, i32> {
     let mut blocks: Vec<Block> = Vec::new();
     let line_count = buffer.line_count();
 
@@ -1459,8 +1460,9 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
                 && let Some(tb) = table::save_table_at_anchor(&anchor)
             {
                 blocks.push(tb);
+                continue;
             }
-            continue;
+            return Err(line);
         }
         if block_tag == Some("block:code") {
             let line_text = buffer.text(&cur, &line_end, true).to_string();
@@ -1555,7 +1557,19 @@ pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
         }
     }
 
-    blocks
+    Ok(blocks)
+}
+
+/// Serializes the `TextBuffer` into `Vec<Block>` using tag-toggle line sweeps.
+/// Logs an error if a `block:table` anchor cannot be resolved.
+pub fn save_buffer_to_blocks(buffer: &TextBuffer) -> Vec<Block> {
+    match try_save_buffer_to_blocks(buffer) {
+        Ok(blocks) => blocks,
+        Err(line) => {
+            eprintln!("Failed to resolve block:table anchor at line {line}");
+            Vec::new()
+        }
+    }
 }
 
 /// Scales `list-tab:N` left margins to match the current page margin and zoom scale.

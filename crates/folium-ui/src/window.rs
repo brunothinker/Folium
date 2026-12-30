@@ -1220,7 +1220,16 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
                 } else {
                     title
                 };
-                let blocks = buffer_adapter::save_buffer_to_blocks(&editor_buffer);
+                let blocks = match buffer_adapter::try_save_buffer_to_blocks(&editor_buffer) {
+                    Ok(blocks) => blocks,
+                    Err(line) => {
+                        eprintln!(
+                            "Aborting save for note {}: unresolved block:table anchor at line {line}",
+                            note.id
+                        );
+                        return;
+                    }
+                };
                 match vault.update_note_content(&note.id, title, blocks, now_unix()) {
                     Ok(updated) => *note = updated,
                     Err(err) => eprintln!("Failed to save note: {err}"),
