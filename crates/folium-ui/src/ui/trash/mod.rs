@@ -301,11 +301,14 @@ pub fn build_trash_view(i18n: &I18n) -> TrashView {
         .sidebar(&sidebar_page)
         .content(&content_page)
         .sidebar_width_unit(adw::LengthUnit::Px)
-        .min_sidebar_width(360.0)
-        .max_sidebar_width(360.0)
         .vexpand(true)
         .hexpand(true)
         .build();
+
+    crate::ui::sidebar::apply_nav_split_width(
+        &split_view,
+        folium_core::config::DEFAULT_SIDEBAR_WIDTH,
+    );
 
     TrashView {
         toolbar: split_view,

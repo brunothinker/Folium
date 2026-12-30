@@ -528,17 +528,14 @@ pub fn build_settings_view(
     right_toolbar.set_content(Some(&view_stack));
 
     // Same split view rules as main window & Trash
-    let init_w = state.borrow().config.sidebar_width as f64;
     let settings_split = adw::OverlaySplitView::builder()
-        .min_sidebar_width(init_w)
-        .max_sidebar_width(init_w)
-        .sidebar_width_fraction(0.0)
         .sidebar(&settings_sidebar_toolbar)
         .content(&right_toolbar)
         .show_sidebar(true)
         .hexpand(true)
         .vexpand(true)
         .build();
+    apply_overlay_split_width(&settings_split, state.borrow().config.sidebar_width);
 
     *settings_split_holder.borrow_mut() = Some(settings_split.clone());
     toolbar.set_content(Some(&settings_split));

@@ -119,10 +119,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
 
     // Collapsible sidebar.
     let split_view = adw::NavigationSplitView::builder()
-        .min_sidebar_width(280.0)
-        .max_sidebar_width(420.0)
-        .sidebar_width_fraction(0.24)
+        .sidebar_width_unit(adw::LengthUnit::Px)
         .build();
+    apply_nav_split_width(&split_view, state.borrow().config.sidebar_width);
 
     let sidebar_list = gtk4::ListBox::builder()
         .selection_mode(gtk4::SelectionMode::None)

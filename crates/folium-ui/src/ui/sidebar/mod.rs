@@ -15,8 +15,8 @@ pub use ops::{
 pub use rename::start_inline_rename;
 pub use tree::{make_tree_guides, populate_tree_level};
 
-pub const SIDEBAR_WIDTH_MIN: i32 = 300;
-pub const SIDEBAR_WIDTH_MAX: i32 = 480;
+pub use folium_core::config::MAX_SIDEBAR_WIDTH as SIDEBAR_WIDTH_MAX;
+pub use folium_core::config::MIN_SIDEBAR_WIDTH as SIDEBAR_WIDTH_MIN;
 
 /// Clamps and applies a fixed pixel width to an `OverlaySplitView` sidebar.
 pub fn apply_overlay_split_width(split: &adw::OverlaySplitView, width: i32) {
