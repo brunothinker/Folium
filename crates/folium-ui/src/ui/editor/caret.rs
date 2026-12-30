@@ -91,9 +91,8 @@ pub fn install_custom_caret(
             let (wx, wy) =
                 tv.buffer_to_window_coords(gtk4::TextWindowType::Widget, strong.x(), strong.y());
 
-            const A4_VIEW_SCALE: f64 = 1.5;
             let pts = *sz.borrow();
-            let scale = (*zp.borrow() / 100.0) * A4_VIEW_SCALE;
+            let scale = super::zoom::render_scale_for_zoom(*zp.borrow());
             let desired_h = (pts * scale * 1.42).max(12.0);
             let native_h = (strong.height() as f64).max(8.0);
 
@@ -154,8 +153,11 @@ pub fn install_custom_caret(
     {
         let vis = Rc::clone(&visible);
         let foc = Rc::clone(&focused);
-        let a = area.clone();
+        let a_weak = area.downgrade();
         gtk4::glib::timeout_add_local(Duration::from_millis(530), move || {
+            let Some(a) = a_weak.upgrade() else {
+                return gtk4::glib::ControlFlow::Break;
+            };
             if *foc.borrow() {
                 let mut v = vis.borrow_mut();
                 *v = !*v;

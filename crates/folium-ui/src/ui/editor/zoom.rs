@@ -6,6 +6,14 @@ use gtk4::prelude::*;
 use crate::buffer_adapter;
 use crate::i18n::I18n;
 
+/// Base display scale so a 12pt A4 page fills the editor comfortably at 100% zoom.
+pub const A4_VIEW_SCALE: f64 = 1.5;
+
+/// Converts a UI zoom percentage (50.0..=250.0) into the effective render scale.
+pub fn render_scale_for_zoom(zoom_pct: f64) -> f64 {
+    (zoom_pct / 100.0) * A4_VIEW_SCALE
+}
+
 pub struct ZoomControls {
     pub page_frame: gtk4::Box,
     pub overlay: gtk4::Overlay,
@@ -77,9 +85,7 @@ pub fn build_zoom_controls(
         Rc::new(move |val: f64| {
             let clamped = val.clamp(50.0, 250.0).round();
             *zp.borrow_mut() = clamped;
-            const A4_VIEW_SCALE: f64 = 1.5;
-            let factor = clamped / 100.0;
-            let render_scale = factor * A4_VIEW_SCALE;
+            let render_scale = render_scale_for_zoom(clamped);
 
             let scaled_width = (794.0 * render_scale).round() as i32;
             pf.set_width_request(scaled_width);
