@@ -1769,6 +1769,14 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         stack.set_visible_child_name("onboarding");
     }
 
+    {
+        let state_close = Rc::clone(&state);
+        window.connect_close_request(move |_| {
+            flush_active_note(&state_close);
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+
     window.maximize();
     window.present();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&gtk4::Widget>);
