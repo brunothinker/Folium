@@ -153,7 +153,7 @@ Rules that must keep holding:
 
 - `Vault`: save, load, list, and move notes.
 - Create, rename, trash, and restore folders along with their contents.
-- Trash: soft-delete, restore, and permanently delete.
+- Trash: soft-delete, restore, and permanently delete (`delete_folder` propagates `list_trashed_folders` errors instead of overwriting a corrupt `.trash/folders.json`).
 - `update_note_content`: used by the editor save path.
 
 </details>

@@ -181,7 +181,7 @@ impl Vault {
         }
 
         // Persist removed folders in `.trash/folders.json`.
-        let mut trashed_folders = self.list_trashed_folders().unwrap_or_default();
+        let mut trashed_folders = self.list_trashed_folders()?;
         for f in &folders {
             if to_remove.contains(&f.id) && !trashed_folders.iter().any(|tf| tf.id == f.id) {
                 trashed_folders.push(f.clone());
