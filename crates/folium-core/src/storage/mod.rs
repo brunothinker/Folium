@@ -20,7 +20,7 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Fol
         })?;
     }
 
-    let tmp_path = path.with_extension("tmp");
+    let tmp_path = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let json = serde_json::to_vec_pretty(value)?;
 
     let mut file = File::create(&tmp_path).map_err(|source| FoliumError::Io {

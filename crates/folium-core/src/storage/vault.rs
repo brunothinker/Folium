@@ -189,7 +189,10 @@ impl Vault {
                 note.updated_at = now_unix;
                 note.trashed_with_folder = Some(fid.clone());
                 write_json_atomic(&self.trash_note_path(&note.id), &note)?;
-                let _ = fs::remove_file(&active_path);
+                fs::remove_file(&active_path).map_err(|source| FoliumError::Io {
+                    path: active_path,
+                    source,
+                })?;
             }
         }
 
@@ -307,7 +310,10 @@ impl Vault {
                 note.updated_at = now_unix;
                 self.save_note(&note)?;
                 if trash_path.exists() {
-                    let _ = fs::remove_file(&trash_path);
+                    fs::remove_file(&trash_path).map_err(|source| FoliumError::Io {
+                        path: trash_path,
+                        source,
+                    })?;
                 }
             }
         }
@@ -329,7 +335,7 @@ impl Vault {
             if let Some(ref fid) = note.folder_id
                 && to_remove.contains(fid)
             {
-                let _ = self.delete_trashed_note(&note.id);
+                self.delete_trashed_note(&note.id)?;
             }
         }
 
