@@ -332,9 +332,9 @@ impl AppConfig {
     pub fn set_sidebar_width(
         &mut self,
         sidebar_width: i32,
-        path: &std::path::Path,
+        path: &Path,
     ) -> Result<(), FoliumError> {
-        self.sidebar_width = sidebar_width.clamp(300, 480);
+        self.sidebar_width = sidebar_width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
         self.save_to(path)
     }
 }

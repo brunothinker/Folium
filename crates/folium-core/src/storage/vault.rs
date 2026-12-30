@@ -168,17 +168,7 @@ impl Vault {
         }
 
         // Collect the target folder and all descendants.
-        let mut to_remove = vec![folder_id.to_string()];
-        let mut idx = 0;
-        while idx < to_remove.len() {
-            let cur = to_remove[idx].clone();
-            for f in &folders {
-                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_remove.contains(&f.id) {
-                    to_remove.push(f.id.clone());
-                }
-            }
-            idx += 1;
-        }
+        let to_remove = Self::collect_folder_tree(&folders, folder_id);
 
         // Persist removed folders in `.trash/folders.json`.
         let mut trashed_folders = self.list_trashed_folders()?;
@@ -295,17 +285,7 @@ impl Vault {
             return Err(FoliumError::FolderNotFound(folder_id.to_string()));
         }
 
-        let mut to_restore = vec![folder_id.to_string()];
-        let mut idx = 0;
-        while idx < to_restore.len() {
-            let cur = to_restore[idx].clone();
-            for f in &trashed_folders {
-                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_restore.contains(&f.id) {
-                    to_restore.push(f.id.clone());
-                }
-            }
-            idx += 1;
-        }
+        let to_restore = Self::collect_folder_tree(&trashed_folders, folder_id);
 
         // Restore folders into `folders.json`.
         let mut active_folders = self.load_folders()?;
@@ -343,17 +323,7 @@ impl Vault {
     /// Permanently deletes a folder (and its subfolders and notes) from `.trash/`.
     pub fn delete_trashed_folder(&self, folder_id: &str) -> Result<(), FoliumError> {
         let trashed_folders = self.list_trashed_folders()?;
-        let mut to_remove = vec![folder_id.to_string()];
-        let mut idx = 0;
-        while idx < to_remove.len() {
-            let cur = to_remove[idx].clone();
-            for f in &trashed_folders {
-                if f.parent_id.as_deref() == Some(cur.as_str()) && !to_remove.contains(&f.id) {
-                    to_remove.push(f.id.clone());
-                }
-            }
-            idx += 1;
-        }
+        let to_remove = Self::collect_folder_tree(&trashed_folders, folder_id);
 
         for note in self.list_trashed_notes()? {
             if let Some(ref fid) = note.folder_id
@@ -378,6 +348,21 @@ impl Vault {
             fs::remove_file(&path).map_err(|source| FoliumError::Io { path, source })?;
         }
         Ok(())
+    }
+
+    fn collect_folder_tree(folders: &[Folder], root_id: &str) -> Vec<String> {
+        let mut ids = vec![root_id.to_string()];
+        let mut idx = 0;
+        while idx < ids.len() {
+            let cur = ids[idx].clone();
+            for f in folders {
+                if f.parent_id.as_deref() == Some(cur.as_str()) && !ids.contains(&f.id) {
+                    ids.push(f.id.clone());
+                }
+            }
+            idx += 1;
+        }
+        ids
     }
 
     fn read_notes_from_dir(&self, dir: &Path) -> Result<Vec<Note>, FoliumError> {
