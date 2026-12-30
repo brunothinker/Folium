@@ -1207,6 +1207,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let save_active: Rc<dyn Fn()> = {
             let state = Rc::clone(&state);
             Rc::new(move || {
+                if buffer_adapter::is_loading_buffer() {
+                    return;
+                }
                 let title = editor_title_entry.text().to_string();
                 let mut st = state.borrow_mut();
                 let AppState {

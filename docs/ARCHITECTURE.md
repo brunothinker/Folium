@@ -172,7 +172,7 @@ Rules that must keep holding:
 <summary><code>src/window.rs</code>: window assembly and wiring</summary>
 
 - Builds views, open-note tabs (falling back to `welcome` when closing or deleting the last tab), search, and sorting.
-- Defines `save_active` (aborts save via `try_save_buffer_to_blocks` if a `block:table` anchor cannot be resolved), connects `window.connect_close_request` to call `flush_active_note` before closing, and wires note/folder creation and global shortcuts.
+- Defines `save_active` (skips while `is_loading_buffer()` is true and aborts via `try_save_buffer_to_blocks` if a `block:table` anchor cannot be resolved), connects `window.connect_close_request` to call `flush_active_note` before closing, and wires note/folder creation and global shortcuts.
 - Wires `Alt+Enter` to open the Properties dialog for the hovered/selected folder (`show_folder_info_dialog`) or note (`show_note_info_dialog`).
 - Wires `editor.title_entry` for inline rename parity (`Enter` commits, updates `open_notes`, calls `tabs_cb`, and returns focus to the editor `TextView`; `Esc` and focus-leave revert).
 - Defers `F2` inline rename via `idle_add_local_once` (matching context-menu rename timing) and ignores duplicate `F2` presses while `.folium-inline-rename` is focused.
