@@ -222,7 +222,13 @@ fn inline_rename_and_tabs_sync_invariants() {
         "\n",
         include_str!("ops.rs"),
         "\n",
-        include_str!("tree.rs")
+        include_str!("tree/mod.rs"),
+        "\n",
+        include_str!("tree/interaction.rs"),
+        "\n",
+        include_str!("tree/folder_row.rs"),
+        "\n",
+        include_str!("tree/note_row.rs")
     );
     let window_src = include_str!("../../window.rs");
 
@@ -373,7 +379,13 @@ fn context_menus_cut_create_and_empty_area_invariants() {
         "\n",
         include_str!("ops.rs"),
         "\n",
-        include_str!("tree.rs")
+        include_str!("tree/mod.rs"),
+        "\n",
+        include_str!("tree/interaction.rs"),
+        "\n",
+        include_str!("tree/folder_row.rs"),
+        "\n",
+        include_str!("tree/note_row.rs")
     );
 
     assert!(
@@ -417,7 +429,13 @@ fn note_info_dialog_closes_on_escape() {
         "\n",
         include_str!("ops.rs"),
         "\n",
-        include_str!("tree.rs")
+        include_str!("tree/mod.rs"),
+        "\n",
+        include_str!("tree/interaction.rs"),
+        "\n",
+        include_str!("tree/folder_row.rs"),
+        "\n",
+        include_str!("tree/note_row.rs")
     );
     let css_src = include_str!("../editor/css.rs");
     assert!(
