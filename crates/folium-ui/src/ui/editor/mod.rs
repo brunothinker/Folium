@@ -1882,6 +1882,21 @@ pub fn build_editor_view(
         // when clicking embedded tables or refocusing the editor.
         vp.set_scroll_to_focus(false);
     }
+    {
+        let pf_map = page_frame.clone();
+        let tv_map = text_view.clone();
+        let sw_map = editor_scroll.clone();
+        editor_scroll.connect_map(move |_| {
+            let pf = pf_map.clone();
+            let tv = tv_map.clone();
+            let sw = sw_map.clone();
+            gtk4::glib::idle_add_local_once(move || {
+                tv.queue_resize();
+                pf.queue_resize();
+                sw.queue_resize();
+            });
+        });
+    }
     editor_box.append(&editor_scroll);
     editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     editor_box.append(&status_bar);

@@ -305,7 +305,7 @@ Rules that must keep holding:
 - Wires `table::set_on_change` to `schedule_snapshot` (500ms debounce with `is_alphanumeric()` word-boundary guard) and `table::set_on_format_change` to the toolbar, clearing `format_override` when the cursor moves inside a cell.
 - Formatting buttons route through `table::toggle_tag_on_targets` and guard `grab_active_or_main_focus` with `!table::has_selected_cells()` to preserve multi-cell selection.
 - Toolbar alignment aligns text only (leaving table alignment to the table's 3-dot menu) and syncs UI state from `table::active_buffer_or`.
-- Disables `vp.set_scroll_to_focus(false)` on the editor `ScrolledWindow`'s `Viewport` to prevent automatic scroll jumps when focusing tables or the editor.
+- Disables `vp.set_scroll_to_focus(false)` on the editor `ScrolledWindow`'s `Viewport` to prevent automatic scroll jumps when focusing tables or the editor, and queues a resize via `editor_scroll.connect_map` (`idle_add_local_once`) so the initial `vadjustment` upper bound reflects the full note height.
 - Routes `BackSpace` on table lines selected in the main buffer to `table::clear_tables_in_selection` and intercepts table `Delete`/`BackSpace` before `!tv_clip.is_focus()`.
 - Uses `offset_with_anchors` in undo/redo to compensate for `TextChildAnchor` slots (omitted by `buffer.text(..., false)`) so the caret lands on the exact changed character instead of shifting left when tables precede it.
 
