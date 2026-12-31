@@ -201,5 +201,10 @@
   "table.cut": "Cut",
   "table.delete": "Delete Table",
   "ctx.cut": "Cut",
-  "ctx.select_all": "Select All"
+  "ctx.select_all": "Select All",
+  "note.pin": "Pin",
+  "note.unpin": "Unpin",
+  "sidebar.pinned": "Pinned",
+  "sidebar.all": "All",
+  "settings.shortcut_pin": "Pin / Unpin item"
 }

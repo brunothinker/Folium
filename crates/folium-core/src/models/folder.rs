@@ -16,6 +16,9 @@ pub struct Folder {
     #[serde(default)]
     pub sort_order: i32,
 
+    #[serde(default)]
+    pub pinned: bool,
+
     pub created_at: i64,
 }
 
@@ -28,6 +31,7 @@ impl Folder {
             parent_id,
             color: None,
             sort_order: 0,
+            pinned: false,
             created_at: now_unix,
         }
     }

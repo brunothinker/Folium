@@ -58,6 +58,10 @@ fn default_shortcut_save_note() -> String {
     "Ctrl+S".to_string()
 }
 
+fn default_shortcut_pin() -> String {
+    "Alt+P".to_string()
+}
+
 fn default_shortcut_delete() -> String {
     "Delete".to_string()
 }
@@ -126,6 +130,9 @@ pub struct ShortcutsConfig {
     #[serde(default = "default_shortcut_delete")]
     pub delete: String,
 
+    #[serde(default = "default_shortcut_pin")]
+    pub pin: String,
+
     #[serde(default = "default_shortcut_new_note")]
     pub new_note: String,
 
@@ -172,6 +179,7 @@ impl Default for ShortcutsConfig {
             save_note: default_shortcut_save_note(),
             rename: default_shortcut_rename(),
             delete: default_shortcut_delete(),
+            pin: default_shortcut_pin(),
             new_note: default_shortcut_new_note(),
             new_folder: default_shortcut_new_folder(),
             zoom_in: default_shortcut_zoom_in(),

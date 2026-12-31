@@ -23,6 +23,7 @@ use super::{make_tree_guides, populate_tree_level};
 pub(super) fn build_folder_row(
     folder: &Folder,
     depth: i32,
+    show_pin_icon: bool,
     folders: &[Folder],
     notes: &[Note],
     expanded: &HashSet<String>,
@@ -65,6 +66,9 @@ pub(super) fn build_folder_row(
     prefix_box.append(&folder_icon);
     attach_rename_stack(&prefix_box, &folder.name);
     row.add_prefix(&prefix_box);
+    if show_pin_icon && folder.pinned {
+        row.add_suffix(&crate::ui::sidebar::pin::make_pin_icon());
+    }
 
     let fid_toggle = folder.id.clone();
     let state_c = Rc::clone(state);

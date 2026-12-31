@@ -112,6 +112,16 @@ impl Vault {
         Ok(note)
     }
 
+    /// Sets the pinned state of an active note without altering `updated_at`.
+    pub fn set_note_pinned(&self, note_id: &str, pinned: bool) -> Result<Note, FoliumError> {
+        let mut note = self.load_note(note_id)?;
+        if note.pinned != pinned {
+            note.pinned = pinned;
+            self.save_note(&note)?;
+        }
+        Ok(note)
+    }
+
     // --- Folders ---
 
     /// Loads all virtual folders from `folders.json`.
@@ -158,6 +168,23 @@ impl Vault {
         let updated = folder.clone();
         self.save_folders(&folders)?;
         Ok(updated)
+    }
+
+    /// Sets the pinned state of a folder in `folders.json`.
+    pub fn set_folder_pinned(&self, folder_id: &str, pinned: bool) -> Result<Folder, FoliumError> {
+        let mut folders = self.load_folders()?;
+        let folder = folders
+            .iter_mut()
+            .find(|f| f.id == folder_id)
+            .ok_or_else(|| FoliumError::FolderNotFound(folder_id.to_string()))?;
+
+        if folder.pinned != pinned {
+            folder.pinned = pinned;
+            let updated = folder.clone();
+            self.save_folders(&folders)?;
+            return Ok(updated);
+        }
+        Ok(folder.clone())
     }
 
     /// Deletes a folder (and its subfolders) and moves contained notes to `.trash/`.

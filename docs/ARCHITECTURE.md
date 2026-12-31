@@ -73,7 +73,7 @@ flowchart TB
                 ├── settings_shortcuts/ (mod.rs, modal.rs)
                 ├── trash/ (mod.rs, list.rs)
                 ├── sidebar/
-                │   ├── (mod.rs, ops.rs, rename.rs, info.rs, context_menu.rs, tests.rs)
+                │   ├── (mod.rs, ops.rs, pin.rs, rename.rs, info.rs, context_menu.rs, tests.rs)
                 │   └── tree/ (mod.rs, folder_row.rs, note_row.rs, interaction.rs)
                 └── editor/
                     └── (mod.rs, layout.rs, history.rs, clipboard_keys.rs, toolbar_font.rs,
@@ -153,8 +153,8 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/models/</code>: domain models</summary>
 
-- `note.rs`: `Note` (id, title, `folder_id`, timestamps, tags, `blocks`).
-- `folder.rs`: `Folder` (id, name, `parent_id`, color, order, creation timestamp).
+- `note.rs`: `Note` (id, title, `folder_id`, `pinned`, timestamps, tags, `blocks`).
+- `folder.rs`: `Folder` (id, name, `parent_id`, color, order, `pinned`, creation timestamp).
 - `block.rs`: `Block` variants (paragraph, lists, quote, code, divider, `Table` with `TableCell`, legacy `Heading`, reserved `Image`), `Span`, and `TextAlign`.
 
 </details>
@@ -163,7 +163,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <summary><code>src/storage/</code>: persistence and vault operations</summary>
 
 - `mod.rs`: `write_json_atomic` and `read_json`.
-- `vault.rs`: `Vault` CRUD for notes and folders, recursive trash/restore/permanent delete, and `update_note_content` for the editor save path.
+- `vault.rs`: `Vault` CRUD for notes and folders, `set_note_pinned`/`set_folder_pinned`, recursive trash/restore/permanent delete, and `update_note_content` for the editor save path.
 
 </details>
 
@@ -185,7 +185,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 - `mod.rs`: `build_ui` entry point composing the split view, editor, trash, settings, and window close flush.
 - `sidebar_shell.rs`: builds `SidebarShell` (header, search, sort, tree container, and footer controls).
 - `tabs.rs`: `wire_tabs_title_and_save` — open-note tabs, inline title rename, and `save_active`.
-- `shortcuts.rs`: `install_global_shortcuts` — global vault/editor keybindings, `F2` rename, `Alt+Enter` Properties, and sidebar clipboard routing.
+- `shortcuts.rs`: `install_global_shortcuts` — global vault/editor keybindings, `Alt+P` pin/unpin, `F2` rename, `Alt+Enter` Properties, and sidebar clipboard routing.
 - `refresh.rs`: `make_refresh_lists` — rebuilds sidebar and trash views from vault state.
 - `create.rs`: `make_open_create_modal` — note and folder creation dialogs.
 - `onboarding.rs`: `build_onboarding` — welcome/empty-state view.
@@ -239,6 +239,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 - `mod.rs`: sidebar split-width helpers and module exports.
 - `tree/mod.rs`, `tree/folder_row.rs`, `tree/note_row.rs`, `tree/interaction.rs`: recursive tree rendering, tree guides, multi-select, and drag-and-drop.
 - `ops.rs`: create, move, cut/copy/paste/duplicate, drag-and-drop handling, and sidebar undo/redo.
+- `pin.rs`: stable pinned-first sorting (`promote_pinned_notes`), localized menu label key (`pin_menu_key`), and pin/unpin toggles for notes and folders (`toggle_pin_notes`, `toggle_pin_folders`).
 - `rename.rs`: inline rename stack (`start_inline_rename`).
 - `info.rs`: Note and Folder Properties dialogs (`show_note_info_dialog`, `show_folder_info_dialog`) and recursive `compute_folder_stats`.
 - `context_menu.rs`: shared menu item builder and empty-area context menu.

@@ -41,6 +41,7 @@ pub fn build_shortcuts_page(
 
     let sc_rename_val = Rc::new(RefCell::new(sc_init.rename));
     let sc_delete_val = Rc::new(RefCell::new(sc_init.delete));
+    let sc_pin_val = Rc::new(RefCell::new(sc_init.pin));
     let sc_save_val = Rc::new(RefCell::new(sc_init.save_note));
     let sc_new_note_val = Rc::new(RefCell::new(sc_init.new_note));
     let sc_new_folder_val = Rc::new(RefCell::new(sc_init.new_folder));
@@ -67,6 +68,12 @@ pub fn build_shortcuts_page(
             "delete",
             i18n.t("settings.shortcut_delete").to_string(),
             Rc::clone(&sc_delete_val),
+            ShortcutScope::Vault,
+        ),
+        (
+            "pin",
+            i18n.t("settings.shortcut_pin").to_string(),
+            Rc::clone(&sc_pin_val),
             ShortcutScope::Vault,
         ),
         (
@@ -159,6 +166,7 @@ pub fn build_shortcuts_page(
         let state_sc = Rc::clone(state);
         let v_rename = Rc::clone(&sc_rename_val);
         let v_delete = Rc::clone(&sc_delete_val);
+        let v_pin = Rc::clone(&sc_pin_val);
         let v_save = Rc::clone(&sc_save_val);
         let v_note = Rc::clone(&sc_new_note_val);
         let v_folder = Rc::clone(&sc_new_folder_val);
@@ -179,6 +187,7 @@ pub fn build_shortcuts_page(
             let updated = ShortcutsConfig {
                 rename: v_rename.borrow().clone(),
                 delete: v_delete.borrow().clone(),
+                pin: v_pin.borrow().clone(),
                 save_note: v_save.borrow().clone(),
                 new_note: v_note.borrow().clone(),
                 new_folder: v_folder.borrow().clone(),
@@ -295,6 +304,8 @@ pub fn build_shortcuts_page(
         i18n.t("settings.shortcut_delete"),
         Rc::clone(&sc_delete_val),
     );
+    let (row_pin, btn_pin) =
+        make_shortcut_row(i18n.t("settings.shortcut_pin"), Rc::clone(&sc_pin_val));
     let (row_save, btn_save) =
         make_shortcut_row(i18n.t("settings.shortcut_save"), Rc::clone(&sc_save_val));
     let (row_new_note, btn_new_note) = make_shortcut_row(
@@ -346,6 +357,7 @@ pub fn build_shortcuts_page(
 
     vault_group.add(&row_rename);
     vault_group.add(&row_delete);
+    vault_group.add(&row_pin);
     vault_group.add(&row_save);
     vault_group.add(&row_new_note);
     vault_group.add(&row_new_folder);
@@ -447,6 +459,15 @@ pub fn build_shortcuts_page(
             &sc_delete_val,
             &btn_delete,
             &def_shortcuts.delete,
+            reload_tip,
+            i18n.t("settings.shortcut_add"),
+            &save_shortcuts_now,
+        ),
+        attach_row_reload(
+            &row_pin,
+            &sc_pin_val,
+            &btn_pin,
+            &def_shortcuts.pin,
             reload_tip,
             i18n.t("settings.shortcut_add"),
             &save_shortcuts_now,
@@ -608,6 +629,7 @@ pub fn build_shortcuts_page(
         let save_fn = Rc::clone(&save_shortcuts_now);
         let v_rename = Rc::clone(&sc_rename_val);
         let v_delete = Rc::clone(&sc_delete_val);
+        let v_pin = Rc::clone(&sc_pin_val);
         let v_save = Rc::clone(&sc_save_val);
         let v_note = Rc::clone(&sc_new_note_val);
         let v_folder = Rc::clone(&sc_new_folder_val);
@@ -624,6 +646,7 @@ pub fn build_shortcuts_page(
         let v_editor_delete = Rc::clone(&sc_editor_delete_val);
         let br = btn_rename.clone();
         let bd = btn_delete.clone();
+        let bp = btn_pin.clone();
         let bs = btn_save.clone();
         let bn = btn_new_note.clone();
         let bf = btn_new_folder.clone();
@@ -656,6 +679,7 @@ pub fn build_shortcuts_page(
             let save_fn = Rc::clone(&save_fn);
             let v_rename = Rc::clone(&v_rename);
             let v_delete = Rc::clone(&v_delete);
+            let v_pin = Rc::clone(&v_pin);
             let v_save = Rc::clone(&v_save);
             let v_note = Rc::clone(&v_note);
             let v_folder = Rc::clone(&v_folder);
@@ -672,6 +696,7 @@ pub fn build_shortcuts_page(
             let v_editor_delete = Rc::clone(&v_editor_delete);
             let br = br.clone();
             let bd = bd.clone();
+            let bp = bp.clone();
             let bs = bs.clone();
             let bn = bn.clone();
             let bf = bf.clone();
@@ -694,6 +719,7 @@ pub fn build_shortcuts_page(
                     for (val, btn, new_label) in [
                         (&v_rename, &br, &def.rename),
                         (&v_delete, &bd, &def.delete),
+                        (&v_pin, &bp, &def.pin),
                         (&v_save, &bs, &def.save_note),
                         (&v_note, &bn, &def.new_note),
                         (&v_folder, &bf, &def.new_folder),

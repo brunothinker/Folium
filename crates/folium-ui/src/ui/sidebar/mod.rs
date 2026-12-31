@@ -1,6 +1,7 @@
 mod context_menu;
 mod info;
 mod ops;
+pub mod pin;
 mod rename;
 mod tree;
 

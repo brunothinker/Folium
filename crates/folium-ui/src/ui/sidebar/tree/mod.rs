@@ -38,6 +38,44 @@ pub fn make_tree_guides(depth: i32) -> gtk4::Box {
     guides
 }
 
+fn append_section_header(list: &gtk4::ListBox, text: &str) {
+    let header_label = gtk4::Label::builder()
+        .label(text)
+        .halign(gtk4::Align::Start)
+        .margin_start(10)
+        .margin_top(6)
+        .margin_bottom(2)
+        .css_classes(["caption-heading", "dim-label"])
+        .build();
+    let header_row = gtk4::ListBoxRow::builder()
+        .selectable(false)
+        .activatable(false)
+        .focusable(false)
+        .child(&header_label)
+        .build();
+    list.append(&header_row);
+}
+
+fn append_section_separator(list: &gtk4::ListBox) {
+    let sep = gtk4::Separator::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .margin_start(10)
+        .margin_end(10)
+        .margin_top(4)
+        .margin_bottom(2)
+        .valign(gtk4::Align::Center)
+        .build();
+    let sep_row = gtk4::ListBoxRow::builder()
+        .selectable(false)
+        .activatable(false)
+        .focusable(false)
+        .height_request(1)
+        .css_classes(["folium-tree-separator"])
+        .child(&sep)
+        .build();
+    list.append(&sep_row);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn populate_tree_level(
     parent_id: Option<&str>,
@@ -55,6 +93,66 @@ pub fn populate_tree_level(
     editor_title_entry: &gtk4::Entry,
     editor_buffer: &gtk4::TextBuffer,
 ) {
+    if parent_id.is_none() {
+        let pinned_folders: Vec<&Folder> = folders.iter().filter(|f| f.pinned).collect();
+        let pinned_notes: Vec<&Note> = notes.iter().filter(|n| n.pinned).collect();
+        if !pinned_folders.is_empty() || !pinned_notes.is_empty() {
+            let (pinned_header, all_header) = {
+                let st = state.borrow();
+                (
+                    st.i18n.t("sidebar.pinned").to_string(),
+                    st.i18n.t("sidebar.all").to_string(),
+                )
+            };
+            append_section_header(list, &pinned_header);
+
+            for folder in pinned_folders {
+                build_folder_row(
+                    folder,
+                    0,
+                    true,
+                    folders,
+                    notes,
+                    expanded,
+                    active_note_id,
+                    list,
+                    window,
+                    state,
+                    refresh_self,
+                    stack,
+                    content_stack,
+                    editor_title_entry,
+                    editor_buffer,
+                );
+            }
+
+            for note in pinned_notes {
+                build_note_row(
+                    note,
+                    0,
+                    true,
+                    folders,
+                    active_note_id,
+                    list,
+                    window,
+                    state,
+                    refresh_self,
+                    stack,
+                    content_stack,
+                    editor_title_entry,
+                    editor_buffer,
+                );
+            }
+
+            let has_other_items = folders.iter().any(|f| f.parent_id.is_none())
+                || notes.iter().any(|n| n.folder_id.is_none());
+            if has_other_items {
+                append_section_separator(list);
+                append_section_header(list, &all_header);
+            }
+        }
+    }
+
     let child_folders: Vec<&Folder> = folders
         .iter()
         .filter(|f| f.parent_id.as_deref() == parent_id)
@@ -64,6 +162,7 @@ pub fn populate_tree_level(
         build_folder_row(
             folder,
             depth,
+            false,
             folders,
             notes,
             expanded,
@@ -88,6 +187,7 @@ pub fn populate_tree_level(
         build_note_row(
             note,
             depth,
+            false,
             folders,
             active_note_id,
             list,

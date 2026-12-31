@@ -89,6 +89,7 @@ pub(super) fn make_refresh_lists(
                     notes.sort_by_key(|a| std::cmp::Reverse(a.title.to_lowercase()))
                 }
             }
+            crate::ui::sidebar::pin::promote_pinned_notes(&mut notes);
             let mut folders: Vec<Folder> = st
                 .vault
                 .as_ref()

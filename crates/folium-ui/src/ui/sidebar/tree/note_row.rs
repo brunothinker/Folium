@@ -22,6 +22,7 @@ use super::make_tree_guides;
 pub(super) fn build_note_row(
     note: &Note,
     depth: i32,
+    show_pin_icon: bool,
     folders: &[Folder],
     active_note_id: Option<&str>,
     list: &gtk4::ListBox,
@@ -84,6 +85,9 @@ pub(super) fn build_note_row(
         .css_classes(["caption", "dim-label", "numeric"])
         .build();
     row.add_suffix(&time_label);
+    if show_pin_icon && note.pinned {
+        row.add_suffix(&crate::ui::sidebar::pin::make_pin_icon());
+    }
 
     let ctx_popover = gtk4::Popover::new();
     ctx_popover.set_parent(&row);
@@ -278,6 +282,13 @@ pub(super) fn build_note_row(
             .margin_bottom(2)
             .build(),
     );
+    let (pin_label, pin_shortcut) = {
+        let st = state.borrow();
+        let key = crate::ui::sidebar::pin::pin_menu_key(note.pinned);
+        (st.i18n.t(key).to_string(), st.config.shortcuts.pin.clone())
+    };
+    let ctx_pin_btn = make_ctx_item(&pin_label, &pin_shortcut);
+    ctx_box.append(&ctx_pin_btn);
     ctx_box.append(&ctx_rename_btn);
     ctx_box.append(&ctx_info_btn);
     ctx_box.append(
@@ -296,6 +307,19 @@ pub(super) fn build_note_row(
         pop_rc.popup();
     });
     row.add_controller(right_click);
+
+    let pin_note_id = note.id.clone();
+    let state_pin = Rc::clone(state);
+    let refresh_pin = Rc::clone(refresh_self);
+    let pop_pin = ctx_popover.clone();
+    ctx_pin_btn.connect_clicked(move |_| {
+        pop_pin.popdown();
+        crate::ui::sidebar::pin::toggle_pin_notes(
+            &state_pin,
+            std::slice::from_ref(&pin_note_id),
+            &refresh_pin,
+        );
+    });
 
     let rename_note_id = note.id.clone();
     let rename_current_title = note.title.clone();

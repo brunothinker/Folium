@@ -201,5 +201,10 @@
   "table.cut": "Recortar",
   "table.delete": "Excluir tabela",
   "ctx.cut": "Recortar",
-  "ctx.select_all": "Selecionar tudo"
+  "ctx.select_all": "Selecionar tudo",
+  "note.pin": "Fixar",
+  "note.unpin": "Desfixar",
+  "sidebar.pinned": "Fixadas",
+  "sidebar.all": "Todas",
+  "settings.shortcut_pin": "Fixar / Desfixar item"
 }

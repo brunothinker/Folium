@@ -441,6 +441,42 @@ pub(super) fn install_global_shortcuts(
                 }
             }
 
+            if key_matches_shortcut(key, mods, &shortcuts.pin) {
+                let hovered = state_k.borrow().hovered_item.clone();
+                let refresh_opt: crate::state::RefreshCallback =
+                    Rc::new(RefCell::new(Some(Rc::clone(&refresh_k))));
+                match hovered {
+                    Some((false, fid)) => {
+                        crate::ui::sidebar::pin::toggle_pin_folders(
+                            &state_k,
+                            std::slice::from_ref(&fid),
+                            &refresh_opt,
+                        );
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    Some((true, nid)) => {
+                        crate::ui::sidebar::pin::toggle_pin_notes(
+                            &state_k,
+                            std::slice::from_ref(&nid),
+                            &refresh_opt,
+                        );
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                    None => {
+                        let target_ids: Vec<String> =
+                            state_k.borrow().selected_items.iter().cloned().collect();
+                        if !target_ids.is_empty() {
+                            crate::ui::sidebar::pin::toggle_pin_notes(
+                                &state_k,
+                                &target_ids,
+                                &refresh_opt,
+                            );
+                            return gtk4::glib::Propagation::Stop;
+                        }
+                    }
+                }
+            }
+
             if key_matches_shortcut(key, mods, &shortcuts.rename) {
                 let hovered = state_k.borrow().hovered_item.clone();
                 if let Some((true, ref nid)) = hovered {
