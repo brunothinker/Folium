@@ -209,5 +209,8 @@
   "settings.shortcut_pin": "Pin / Unpin item",
   "sidebar.collapse": "Collapse sidebar",
   "sidebar.expand": "Expand sidebar",
-  "settings.shortcut_toggle_sidebar": "Toggle sidebar"
+  "settings.shortcut_toggle_sidebar": "Toggle sidebar",
+  "settings.tabs_mode_title": "Tabs display mode",
+  "settings.tabs_mode_subtitle": "Choose how open notes are displayed",
+  "settings.tabs_mode_classic": "Classic tabs"
 }

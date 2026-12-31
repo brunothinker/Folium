@@ -19,6 +19,14 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Display mode for open note tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabsMode {
+    #[default]
+    Classic,
+}
+
 /// Visual density and icon scale for the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -236,6 +244,8 @@ pub struct AppConfig {
     pub sidebar_size: SidebarSize,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: i32,
+    #[serde(default)]
+    pub tabs_mode: TabsMode,
 }
 
 impl Default for AppConfig {
@@ -249,6 +259,7 @@ impl Default for AppConfig {
             sort_order: SortOrder::default(),
             sidebar_size: SidebarSize::default(),
             sidebar_width: default_sidebar_width(),
+            tabs_mode: TabsMode::default(),
         }
     }
 }
@@ -333,6 +344,12 @@ impl AppConfig {
     ) -> Result<(), FoliumError> {
         self.sort_order = sort_order;
         self.save_to(config_path)
+    }
+
+    /// Updates the open-tabs display mode and persists the config.
+    pub fn set_tabs_mode(&mut self, mode: TabsMode, path: &Path) -> Result<(), FoliumError> {
+        self.tabs_mode = mode;
+        self.save_to(path)
     }
 
     /// Updates sidebar icon/button density and persists the config.

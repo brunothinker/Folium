@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use folium_core::{SidebarSize, ThemeMode};
+use folium_core::{SidebarSize, TabsMode, ThemeMode};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -169,6 +169,29 @@ pub fn build_settings_view(
     sidebar_size_row.add_suffix(&sidebar_size_dropdown);
     sidebar_group.add(&sidebar_size_row);
 
+    let tabs_mode_row = adw::ActionRow::builder()
+        .title(i18n.t("settings.tabs_mode_title"))
+        .subtitle(i18n.t("settings.tabs_mode_subtitle"))
+        .build();
+    let tabs_mode_dropdown = gtk4::DropDown::from_strings(&[i18n.t("settings.tabs_mode_classic")]);
+    tabs_mode_dropdown.set_valign(gtk4::Align::Center);
+    let init_tabs_idx = match state.borrow().config.tabs_mode {
+        TabsMode::Classic => 0,
+    };
+    tabs_mode_dropdown.set_selected(init_tabs_idx);
+    {
+        let st_c = Rc::clone(state);
+        tabs_mode_dropdown.connect_selected_notify(move |dd| {
+            let _ = dd.selected();
+            let mode = TabsMode::Classic;
+            let mut s = st_c.borrow_mut();
+            let cfg_path = s.config_path.clone();
+            let _ = s.config.set_tabs_mode(mode, &cfg_path);
+        });
+    }
+    tabs_mode_row.add_suffix(&tabs_mode_dropdown);
+    sidebar_group.add(&tabs_mode_row);
+
     let width_adj = gtk4::Adjustment::builder()
         .lower(300.0)
         .upper(480.0)
@@ -232,6 +255,7 @@ pub fn build_settings_view(
     {
         let state_ref = Rc::clone(state);
         let size_dd_ref = sidebar_size_dropdown.clone();
+        let tabs_dd_ref = tabs_mode_dropdown.clone();
         let width_row_ref = sidebar_width_row.clone();
         let apply_btn_ref = apply_width_btn.clone();
         let apply_size_cb = Rc::clone(&on_sidebar_size_changed);
@@ -264,12 +288,14 @@ pub fn build_settings_view(
             let apply_w_cb = Rc::clone(&apply_w_cb);
             let split_holder = Rc::clone(&split_holder);
 
+            let tabs_dd_ref = tabs_dd_ref.clone();
             dialog.connect_response(None, move |_, response| {
                 if response == "restore" {
                     let default_size = SidebarSize::Medium;
                     let default_width: i32 = 360;
 
                     size_dd_ref.set_selected(1); // Medium
+                    tabs_dd_ref.set_selected(0); // Classic
                     width_row_ref.set_value(default_width as f64);
 
                     apply_size_cb(default_size);
@@ -281,6 +307,7 @@ pub fn build_settings_view(
                     let mut s = state_ref.borrow_mut();
                     let cfg_path = s.config_path.clone();
                     let _ = s.config.set_sidebar_size(default_size, &cfg_path);
+                    let _ = s.config.set_tabs_mode(TabsMode::Classic, &cfg_path);
                     let _ = s.config.set_sidebar_width(default_width, &cfg_path);
 
                     apply_btn_ref.set_sensitive(false);

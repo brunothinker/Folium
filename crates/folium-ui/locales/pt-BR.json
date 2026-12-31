@@ -209,5 +209,8 @@
   "settings.shortcut_pin": "Fixar / Desfixar item",
   "sidebar.collapse": "Recolher barra lateral",
   "sidebar.expand": "Expandir barra lateral",
-  "settings.shortcut_toggle_sidebar": "Recolher / Expandir barra lateral"
+  "settings.shortcut_toggle_sidebar": "Recolher / Expandir barra lateral",
+  "settings.tabs_mode_title": "Modo de exibição de abas",
+  "settings.tabs_mode_subtitle": "Escolha como as notas abertas são exibidas",
+  "settings.tabs_mode_classic": "Abas clássicas"
 }
