@@ -210,6 +210,7 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                             rows.push(new_row);
                         }
                         rebuild_grid(&l_clone);
+                        notify_table_changed();
                     });
                 }
                 actions.add_action(&add_row_act);
@@ -218,13 +219,19 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 {
                     let l_clone = live.clone();
                     rem_row_act.connect_activate(move |_, _| {
-                        {
+                        let removed = {
                             let mut rows = l_clone.cells.borrow_mut();
                             if rows.len() > 1 {
                                 rows.pop();
+                                true
+                            } else {
+                                false
                             }
+                        };
+                        if removed {
+                            rebuild_grid(&l_clone);
+                            notify_table_changed();
                         }
-                        rebuild_grid(&l_clone);
                     });
                 }
                 actions.add_action(&rem_row_act);
@@ -241,6 +248,7 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                             }
                         }
                         rebuild_grid(&l_clone);
+                        notify_table_changed();
                     });
                 }
                 actions.add_action(&add_col_act);
@@ -249,15 +257,21 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                 {
                     let l_clone = live.clone();
                     rem_col_act.connect_activate(move |_, _| {
-                        {
+                        let removed = {
                             let mut rows = l_clone.cells.borrow_mut();
+                            let mut did_remove = false;
                             for r in rows.iter_mut() {
                                 if r.len() > 1 {
                                     r.pop();
+                                    did_remove = true;
                                 }
                             }
+                            did_remove
+                        };
+                        if removed {
+                            rebuild_grid(&l_clone);
+                            notify_table_changed();
                         }
-                        rebuild_grid(&l_clone);
                     });
                 }
                 actions.add_action(&rem_col_act);
