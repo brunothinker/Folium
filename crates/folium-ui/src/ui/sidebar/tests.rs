@@ -230,7 +230,21 @@ fn inline_rename_and_tabs_sync_invariants() {
         "\n",
         include_str!("tree/note_row.rs")
     );
-    let window_src = include_str!("../../window.rs");
+    let window_src = concat!(
+        include_str!("../../window/mod.rs"),
+        "\n",
+        include_str!("../../window/onboarding.rs"),
+        "\n",
+        include_str!("../../window/sidebar_shell.rs"),
+        "\n",
+        include_str!("../../window/refresh.rs"),
+        "\n",
+        include_str!("../../window/create.rs"),
+        "\n",
+        include_str!("../../window/tabs.rs"),
+        "\n",
+        include_str!("../../window/shortcuts.rs")
+    );
 
     // Inline rename must re-check has_focus() on idle before cancelling on focus-leave
     assert!(
@@ -276,7 +290,21 @@ fn inline_rename_and_tabs_sync_invariants() {
 
 #[test]
 fn sidebar_shortcuts_hover_and_inline_rename_invariants() {
-    let window_src = include_str!("../../window.rs");
+    let window_src = concat!(
+        include_str!("../../window/mod.rs"),
+        "\n",
+        include_str!("../../window/onboarding.rs"),
+        "\n",
+        include_str!("../../window/sidebar_shell.rs"),
+        "\n",
+        include_str!("../../window/refresh.rs"),
+        "\n",
+        include_str!("../../window/create.rs"),
+        "\n",
+        include_str!("../../window/tabs.rs"),
+        "\n",
+        include_str!("../../window/shortcuts.rs")
+    );
 
     assert!(
         window_src.contains("cur = w.parent();"),
@@ -369,7 +397,21 @@ fn cut_and_move_note_and_folder_with_undo_redo() {
 
 #[test]
 fn context_menus_cut_create_and_empty_area_invariants() {
-    let window_src = include_str!("../../window.rs");
+    let window_src = concat!(
+        include_str!("../../window/mod.rs"),
+        "\n",
+        include_str!("../../window/onboarding.rs"),
+        "\n",
+        include_str!("../../window/sidebar_shell.rs"),
+        "\n",
+        include_str!("../../window/refresh.rs"),
+        "\n",
+        include_str!("../../window/create.rs"),
+        "\n",
+        include_str!("../../window/tabs.rs"),
+        "\n",
+        include_str!("../../window/shortcuts.rs")
+    );
     let sidebar_src = concat!(
         include_str!("info.rs"),
         "\n",
