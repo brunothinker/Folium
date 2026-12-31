@@ -401,7 +401,8 @@ pub fn install_editor_css() {
             min-height: 5px;
             background-color: alpha(@window_fg_color, 0.50);
         }
-        navigation-split-view > .sidebar-pane {
+        navigation-split-view > .sidebar-pane,
+        overlay-split-view > .sidebar-pane {
             box-shadow: none;
             border-right: 1px solid @borders;
         }
