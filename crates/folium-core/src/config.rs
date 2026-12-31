@@ -62,6 +62,10 @@ fn default_shortcut_pin() -> String {
     "Alt+P".to_string()
 }
 
+fn default_shortcut_toggle_sidebar() -> String {
+    "Alt+B".to_string()
+}
+
 fn default_shortcut_delete() -> String {
     "Delete".to_string()
 }
@@ -133,6 +137,9 @@ pub struct ShortcutsConfig {
     #[serde(default = "default_shortcut_pin")]
     pub pin: String,
 
+    #[serde(default = "default_shortcut_toggle_sidebar")]
+    pub toggle_sidebar: String,
+
     #[serde(default = "default_shortcut_new_note")]
     pub new_note: String,
 
@@ -180,6 +187,7 @@ impl Default for ShortcutsConfig {
             rename: default_shortcut_rename(),
             delete: default_shortcut_delete(),
             pin: default_shortcut_pin(),
+            toggle_sidebar: default_shortcut_toggle_sidebar(),
             new_note: default_shortcut_new_note(),
             new_folder: default_shortcut_new_folder(),
             zoom_in: default_shortcut_zoom_in(),

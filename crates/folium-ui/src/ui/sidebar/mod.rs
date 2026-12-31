@@ -2,6 +2,7 @@ mod context_menu;
 mod info;
 mod ops;
 pub mod pin;
+pub mod rail;
 mod rename;
 mod tree;
 

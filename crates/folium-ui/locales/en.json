@@ -206,5 +206,8 @@
   "note.unpin": "Unpin",
   "sidebar.pinned": "Pinned",
   "sidebar.all": "All",
-  "settings.shortcut_pin": "Pin / Unpin item"
+  "settings.shortcut_pin": "Pin / Unpin item",
+  "sidebar.collapse": "Collapse sidebar",
+  "sidebar.expand": "Expand sidebar",
+  "settings.shortcut_toggle_sidebar": "Toggle sidebar"
 }

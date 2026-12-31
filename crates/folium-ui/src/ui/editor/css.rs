@@ -406,6 +406,15 @@ pub fn install_editor_css() {
             box-shadow: none;
             border-right: 1px solid @borders;
         }
+        .folium-rail-top {
+            min-height: 46px;
+            box-shadow: inset 0 -1px @borders;
+        }
+        .folium-rail-btn {
+            min-width: 32px;
+            min-height: 32px;
+            padding: 0;
+        }
         .folium-tab-sep {
             background-color: alpha(@window_fg_color, 0.14);
             min-width: 1px;

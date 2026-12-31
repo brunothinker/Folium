@@ -206,5 +206,8 @@
   "note.unpin": "Desfixar",
   "sidebar.pinned": "Fixadas",
   "sidebar.all": "Todas",
-  "settings.shortcut_pin": "Fixar / Desfixar item"
+  "settings.shortcut_pin": "Fixar / Desfixar item",
+  "sidebar.collapse": "Recolher barra lateral",
+  "sidebar.expand": "Expandir barra lateral",
+  "settings.shortcut_toggle_sidebar": "Recolher / Expandir barra lateral"
 }

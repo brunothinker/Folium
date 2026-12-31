@@ -21,9 +21,11 @@ pub(super) struct SidebarShell {
     pub sidebar_trash_btn: gtk4::Button,
     pub sidebar_settings_btn: gtk4::Button,
     pub footer_row: gtk4::Box,
+    pub rail_footer_row: gtk4::Box,
     pub top_bars_size_group: gtk4::SizeGroup,
     pub sidebar_page: adw::NavigationPage,
     pub apply_sidebar_size: Rc<dyn Fn(SidebarSize)>,
+    pub toggle_sidebar: Rc<dyn Fn()>,
 }
 
 pub(super) fn build_sidebar_shell(
@@ -69,7 +71,18 @@ pub(super) fn build_sidebar_shell(
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .margin_start(14)
         .build();
+    let collapse_tip = format!(
+        "{} ({})",
+        i18n.t("sidebar.collapse"),
+        state.borrow().config.shortcuts.toggle_sidebar
+    );
+    let sidebar_collapse_btn = gtk4::Button::builder()
+        .icon_name("sidebar-show-symbolic")
+        .tooltip_text(&collapse_tip)
+        .css_classes(["flat"])
+        .build();
     sidebar_header.pack_start(&sidebar_vault_name_label);
+    sidebar_header.pack_end(&sidebar_collapse_btn);
     sidebar_toolbar.add_top_bar(&sidebar_header);
 
     let sidebar_actions_row = gtk4::Box::builder()
@@ -210,9 +223,74 @@ pub(super) fn build_sidebar_shell(
     };
     apply_sidebar_size(state.borrow().config.sidebar_size);
 
+    let sidebar_mode_stack = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .build();
+    sidebar_mode_stack.add_named(&sidebar_toolbar, Some("expanded"));
+
+    let apply_collapsed: Rc<dyn Fn(bool)> = {
+        let split_c = split_view.clone();
+        let stack_c = sidebar_mode_stack.clone();
+        let expanded_c = sidebar_toolbar.clone();
+        let st_c = Rc::clone(state);
+        Rc::new(move |collapsed: bool| {
+            if collapsed {
+                expanded_c.set_visible(false);
+                split_c.set_min_sidebar_width(48.0);
+                split_c.set_max_sidebar_width(48.0);
+                split_c.set_sidebar_width_fraction(0.0);
+                stack_c.set_visible_child_name("collapsed");
+            } else {
+                expanded_c.set_visible(true);
+                let w = st_c.borrow().config.sidebar_width;
+                apply_nav_split_width(&split_c, w);
+                stack_c.set_visible_child_name("expanded");
+            }
+        })
+    };
+
+    let is_collapsed = Rc::new(RefCell::new(false));
+    let toggle_sidebar: Rc<dyn Fn()> = {
+        let collapsed_c = Rc::clone(&is_collapsed);
+        let apply_c = Rc::clone(&apply_collapsed);
+        Rc::new(move || {
+            let next = {
+                let mut c = collapsed_c.borrow_mut();
+                *c = !*c;
+                *c
+            };
+            apply_c(next);
+        })
+    };
+
+    let expand_tip = format!(
+        "{} ({})",
+        i18n.t("sidebar.expand"),
+        state.borrow().config.shortcuts.toggle_sidebar
+    );
+    let rail_trash_target = sidebar_trash_btn.clone();
+    let rail_settings_target = sidebar_settings_btn.clone();
+    let rail = crate::ui::sidebar::rail::build_collapsed_rail(
+        i18n,
+        &expand_tip,
+        Rc::clone(&toggle_sidebar),
+        Rc::new(move || rail_trash_target.emit_clicked()),
+        Rc::new(move || rail_settings_target.emit_clicked()),
+    );
+    top_bars_size_group.add_widget(&rail.trash_row);
+
+    let rail_footer_row = rail.footer_row.clone();
+    sidebar_mode_stack.add_named(&rail.root, Some("collapsed"));
+
+    let toggle_from_btn = Rc::clone(&toggle_sidebar);
+    sidebar_collapse_btn.connect_clicked(move |_| toggle_from_btn());
+
+    apply_collapsed(false);
+
     let sidebar_page = adw::NavigationPage::builder()
         .title(i18n.t("editor.sidebar_title"))
-        .child(&sidebar_toolbar)
+        .child(&sidebar_mode_stack)
         .build();
 
     SidebarShell {
@@ -227,8 +305,10 @@ pub(super) fn build_sidebar_shell(
         sidebar_trash_btn,
         sidebar_settings_btn,
         footer_row,
+        rail_footer_row,
         top_bars_size_group,
         sidebar_page,
         apply_sidebar_size,
+        toggle_sidebar,
     }
 }

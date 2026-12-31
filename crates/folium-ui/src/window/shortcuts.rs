@@ -21,6 +21,7 @@ pub(super) fn install_global_shortcuts(
     refresh_lists_impl: &Rc<dyn Fn()>,
     editor: &EditorView,
     content_stack: &gtk4::Stack,
+    toggle_sidebar: &Rc<dyn Fn()>,
 ) {
     // Global keyboard shortcuts.
     {
@@ -43,6 +44,7 @@ pub(super) fn install_global_shortcuts(
         let zoom_reset_k = editor.zoom_reset_btn.clone();
         let find_entry_k = editor.find_entry.clone();
 
+        let toggle_sidebar_k = Rc::clone(toggle_sidebar);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
             let in_text_input = gtk4::prelude::GtkWindowExt::focus(&window_k)
                 .map(|w| w.is::<gtk4::Entry>() || w.is::<gtk4::TextView>())
@@ -439,6 +441,11 @@ pub(super) fn install_global_shortcuts(
                     refresh_k();
                     return gtk4::glib::Propagation::Stop;
                 }
+            }
+
+            if key_matches_shortcut(key, mods, &shortcuts.toggle_sidebar) {
+                toggle_sidebar_k();
+                return gtk4::glib::Propagation::Stop;
             }
 
             if key_matches_shortcut(key, mods, &shortcuts.pin) {

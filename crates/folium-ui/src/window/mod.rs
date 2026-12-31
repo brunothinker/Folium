@@ -107,9 +107,11 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     let sidebar_trash_btn = sidebar.sidebar_trash_btn;
     let sidebar_settings_btn = sidebar.sidebar_settings_btn;
     let footer_row = sidebar.footer_row;
+    let rail_footer_row = sidebar.rail_footer_row;
     let top_bars_size_group = sidebar.top_bars_size_group;
     let sidebar_page = sidebar.sidebar_page;
     let apply_sidebar_size = sidebar.apply_sidebar_size;
+    let toggle_sidebar = sidebar.toggle_sidebar;
 
     // Content views.
     install_editor_css();
@@ -117,6 +119,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     editor.sync_shortcut_tooltips(&i18n, &state.borrow().config.shortcuts);
     let bottom_bars_size_group = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
     bottom_bars_size_group.add_widget(&footer_row);
+    bottom_bars_size_group.add_widget(&rail_footer_row);
     bottom_bars_size_group.add_widget(&editor.status_bar);
     let trash_view = build_trash_view(&i18n);
     let refresh_lists: RefreshCallback = Rc::new(RefCell::new(None));
@@ -451,6 +454,7 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         &refresh_lists_impl,
         &editor,
         &content_stack,
+        &toggle_sidebar,
     );
 
     if state.borrow().vault.is_some() {
