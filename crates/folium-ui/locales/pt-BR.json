@@ -212,5 +212,10 @@
   "settings.shortcut_toggle_sidebar": "Recolher / Expandir barra lateral",
   "settings.tabs_mode_title": "Modo de exibição de abas",
   "settings.tabs_mode_subtitle": "Escolha como as notas abertas são exibidas",
-  "settings.tabs_mode_classic": "Abas clássicas"
+  "settings.tabs_mode_classic": "Abas clássicas",
+  "settings.tabs_mode_cards": "Cards (slides)",
+  "cards.words": "palavras",
+  "cards.chars": "caracteres",
+  "cards.just_now": "agora",
+  "cards.active_notes": "Notas Ativas"
 }

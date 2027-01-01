@@ -25,6 +25,8 @@ pub struct EditorView {
     pub toolbar: adw::ToolbarView,
     pub title_entry: gtk4::Entry,
     pub tabs_bar: gtk4::Box,
+    pub cards_rail: cards::NoteCardsRail,
+    pub cards_switch_cb: cards::CardsSwitchCallback,
     pub buffer: gtk4::TextBuffer,
     pub save_btn: gtk4::Button,
     pub auto_save_delay_ms: Rc<RefCell<u64>>,
@@ -41,6 +43,7 @@ pub struct EditorView {
     pub format_btns: Vec<(&'static str, gtk4::Button)>,
 }
 
+pub mod cards;
 mod caret;
 mod clipboard_keys;
 mod color;
@@ -568,6 +571,16 @@ pub fn build_editor_view(
         i18n,
     );
 
+    let cards_switch_cb: cards::CardsSwitchCallback = Rc::new(RefCell::new(None));
+    let cards_rail = cards::build_note_cards_rail(state, i18n, {
+        let cb_slot = Rc::clone(&cards_switch_cb);
+        Rc::new(move |nid: String| {
+            if let Some(ref cb) = *cb_slot.borrow() {
+                cb(nid);
+            }
+        })
+    });
+
     let stats_label = gtk4::Label::builder()
         .label("")
         .css_classes(["caption", "dim-label"])
@@ -577,11 +590,26 @@ pub fn build_editor_view(
         let lbl_words = i18n.t("info.words").to_string();
         let lbl_chars = i18n.t("info.chars").to_string();
         let lbl_stats = stats_label.clone();
+        let cards_stats_slot = Rc::clone(&cards_rail.active_stats);
+        let state_stats = Rc::clone(state);
         let update_stats = move |buf: &gtk4::TextBuffer| {
             let text = buf.text(&buf.start_iter(), &buf.end_iter(), false);
             let words = text.split_whitespace().count();
             let chars = text.chars().count();
             lbl_stats.set_label(&format!("{words} {lbl_words} • {chars} {lbl_chars}"));
+            if let Some(note_id) = state_stats
+                .borrow()
+                .active_note
+                .as_ref()
+                .map(|n| n.id.clone())
+            {
+                cards::NoteCardsRail::set_active_stats_in_slot(
+                    &cards_stats_slot,
+                    &note_id,
+                    words,
+                    chars,
+                );
+            }
         };
         update_stats(&buffer);
         buffer.connect_changed(move |buf| {
@@ -631,6 +659,7 @@ pub fn build_editor_view(
     let _reset_caret_blink =
         caret::install_custom_caret(&overlay, &buffer, &text_view, &current_font_size, &zoom_pct);
 
+    find_box.set_hexpand(false);
     status_bar.set_start_widget(Some(&find_box));
     status_bar.set_center_widget(Some(&stats_label));
     status_bar.set_end_widget(Some(&zoom_box));
@@ -669,9 +698,28 @@ pub fn build_editor_view(
             });
         });
     }
+
     editor_box.append(&editor_scroll);
     editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     editor_box.append(&status_bar);
+
+    let cards_topbar_sg = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
+    cards_topbar_sg.add_widget(&cards_rail.header);
+    cards_topbar_sg.add_widget(&editor_topbar);
+
+    let cards_footer_sg = gtk4::SizeGroup::new(gtk4::SizeGroupMode::Vertical);
+    cards_footer_sg.add_widget(&cards_rail.footer);
+    cards_footer_sg.add_widget(&status_bar);
+
+    let editor_with_cards = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(0)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    editor_box.set_hexpand(true);
+    editor_with_cards.append(&cards_rail.root);
+    editor_with_cards.append(&editor_box);
 
     let toolbar = adw::ToolbarView::new();
     let layout::EditorChrome {
@@ -683,12 +731,14 @@ pub fn build_editor_view(
         delay_row,
     } = layout::build_chrome(window, &buffer, state, i18n, &is_restoring_history);
     toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&editor_box));
+    toolbar.set_content(Some(&editor_with_cards));
 
     EditorView {
         toolbar,
         title_entry,
         tabs_bar,
+        cards_rail,
+        cards_switch_cb,
         buffer,
         save_btn,
         auto_save_delay_ms,

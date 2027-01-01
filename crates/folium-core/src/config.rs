@@ -25,6 +25,7 @@ pub enum ThemeMode {
 pub enum TabsMode {
     #[default]
     Classic,
+    Cards,
 }
 
 /// Visual density and icon scale for the sidebar.

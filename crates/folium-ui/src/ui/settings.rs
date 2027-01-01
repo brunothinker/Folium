@@ -173,20 +173,33 @@ pub fn build_settings_view(
         .title(i18n.t("settings.tabs_mode_title"))
         .subtitle(i18n.t("settings.tabs_mode_subtitle"))
         .build();
-    let tabs_mode_dropdown = gtk4::DropDown::from_strings(&[i18n.t("settings.tabs_mode_classic")]);
+    let tabs_mode_dropdown = gtk4::DropDown::from_strings(&[
+        i18n.t("settings.tabs_mode_classic"),
+        i18n.t("settings.tabs_mode_cards"),
+    ]);
     tabs_mode_dropdown.set_valign(gtk4::Align::Center);
     let init_tabs_idx = match state.borrow().config.tabs_mode {
         TabsMode::Classic => 0,
+        TabsMode::Cards => 1,
     };
     tabs_mode_dropdown.set_selected(init_tabs_idx);
     {
         let st_c = Rc::clone(state);
         tabs_mode_dropdown.connect_selected_notify(move |dd| {
-            let _ = dd.selected();
-            let mode = TabsMode::Classic;
-            let mut s = st_c.borrow_mut();
-            let cfg_path = s.config_path.clone();
-            let _ = s.config.set_tabs_mode(mode, &cfg_path);
+            let mode = if dd.selected() == 1 {
+                TabsMode::Cards
+            } else {
+                TabsMode::Classic
+            };
+            let tabs_cb = {
+                let mut s = st_c.borrow_mut();
+                let cfg_path = s.config_path.clone();
+                let _ = s.config.set_tabs_mode(mode, &cfg_path);
+                s.tabs_cb.borrow().clone()
+            };
+            if let Some(cb) = tabs_cb {
+                cb();
+            }
         });
     }
     tabs_mode_row.add_suffix(&tabs_mode_dropdown);

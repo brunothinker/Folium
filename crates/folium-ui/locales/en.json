@@ -212,5 +212,10 @@
   "settings.shortcut_toggle_sidebar": "Toggle sidebar",
   "settings.tabs_mode_title": "Tabs display mode",
   "settings.tabs_mode_subtitle": "Choose how open notes are displayed",
-  "settings.tabs_mode_classic": "Classic tabs"
+  "settings.tabs_mode_classic": "Classic tabs",
+  "settings.tabs_mode_cards": "Cards (slides)",
+  "cards.words": "words",
+  "cards.chars": "characters",
+  "cards.just_now": "now",
+  "cards.active_notes": "Active Notes"
 }

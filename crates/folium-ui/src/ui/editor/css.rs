@@ -415,6 +415,62 @@ pub fn install_editor_css() {
             min-height: 32px;
             padding: 0;
         }
+
+        .folium-note-cards-header {
+            font-weight: 700;
+            font-size: 1.05em;
+            opacity: 1;
+            padding: 0 12px;
+        }
+        .folium-note-cards-rail button {
+            min-width: 22px;
+            min-height: 22px;
+            padding: 0;
+        }
+        .folium-note-cards-rail {
+            background-color: transparent;
+            border: none;
+        }
+        .folium-note-card {
+            background-color: @window_bg_color;
+            border: 1px solid alpha(@window_fg_color, 0.10);
+            border-radius: 10px;
+            padding: 10px 10px;
+            transition: border-color 140ms ease, background-color 140ms ease, opacity 120ms ease, box-shadow 140ms ease;
+        }
+        .folium-note-card:hover {
+            border-color: alpha(@window_fg_color, 0.25);
+        }
+        .folium-note-cards-rail-dragging .folium-note-card:not(.folium-note-card-dragging) {
+            opacity: 0.52;
+        }
+        .folium-note-card-dragging {
+            opacity: 1.0;
+            border: 2px solid alpha(@window_fg_color, 0.92);
+            background-color: alpha(@window_fg_color, 0.14);
+            box-shadow: 0 8px 18px alpha(black, 0.35);
+            transform: scale(1.02);
+            transition: none;
+        }
+        .folium-note-card-active {
+            border: 1.5px solid alpha(@window_fg_color, 0.55);
+            background-color: alpha(@window_fg_color, 0.07);
+        }
+        .folium-note-card-title {
+            font-weight: 600;
+            font-size: 1em;
+        }
+        .folium-note-card-sep {
+            background-color: alpha(@window_fg_color, 0.10);
+            min-height: 1px;
+        }
+        .folium-note-card-meta-box {
+            margin-top: 2px;
+        }
+        .folium-note-card-meta {
+            font-size: 0.78em;
+            opacity: 0.68;
+        }
         .folium-tab-sep {
             background-color: alpha(@window_fg_color, 0.14);
             min-width: 1px;
