@@ -9,6 +9,8 @@ use crate::buffer_adapter;
 use crate::i18n::I18n;
 use crate::state::AppState;
 
+mod autoscroll;
+
 pub(super) type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 pub(super) type SyncUiSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
@@ -699,6 +701,7 @@ pub fn build_editor_view(
         });
     }
 
+    autoscroll::install_selection_autoscroll(&editor_scroll, &text_view, &buffer);
     editor_box.append(&editor_scroll);
     editor_box.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     editor_box.append(&status_bar);
