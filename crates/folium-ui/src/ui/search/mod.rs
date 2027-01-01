@@ -83,7 +83,13 @@ impl SearchResultsView {
         }
     }
 
-    pub fn update(&self, query: &str, notes: &[Note], i18n: &crate::i18n::I18n, on_open: &OnOpenMatch) {
+    pub fn update(
+        &self,
+        query: &str,
+        notes: &[Note],
+        i18n: &crate::i18n::I18n,
+        on_open: &OnOpenMatch,
+    ) {
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
         }
@@ -173,7 +179,13 @@ fn find_and_highlight_matches(
     marks
 }
 
-fn build_result_card(note: &Note, query: &str, i18n: &crate::i18n::I18n, on_open: &OnOpenMatch, outer_scroll: &gtk4::ScrolledWindow) -> gtk4::Box {
+fn build_result_card(
+    note: &Note,
+    query: &str,
+    i18n: &crate::i18n::I18n,
+    on_open: &OnOpenMatch,
+    outer_scroll: &gtk4::ScrolledWindow,
+) -> gtk4::Box {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(0)
@@ -239,7 +251,10 @@ fn build_result_card(note: &Note, query: &str, i18n: &crate::i18n::I18n, on_open
         .hexpand(true)
         .css_classes(["flat", "heading"])
         .build();
-    if let Some(child) = title_btn.child().and_then(|w| w.downcast::<gtk4::Label>().ok()) {
+    if let Some(child) = title_btn
+        .child()
+        .and_then(|w| w.downcast::<gtk4::Label>().ok())
+    {
         child.set_xalign(0.0);
         child.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     }
@@ -300,14 +315,14 @@ fn build_result_card(note: &Note, query: &str, i18n: &crate::i18n::I18n, on_open
         .build();
     scroll.set_kinetic_scrolling(false);
     let outer_adj = outer_scroll.vadjustment();
-    let block_scroll = gtk4::EventControllerScroll::new(
-        gtk4::EventControllerScrollFlags::VERTICAL,
-    );
+    let block_scroll = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
     block_scroll.set_propagation_phase(gtk4::PropagationPhase::Capture);
     block_scroll.connect_scroll(move |_, _, dy| {
         let step = dy * 48.0;
-        let next = (outer_adj.value() + step)
-            .clamp(outer_adj.lower(), (outer_adj.upper() - outer_adj.page_size()).max(0.0));
+        let next = (outer_adj.value() + step).clamp(
+            outer_adj.lower(),
+            (outer_adj.upper() - outer_adj.page_size()).max(0.0),
+        );
         outer_adj.set_value(next);
         gtk4::glib::Propagation::Stop
     });
@@ -337,10 +352,12 @@ fn build_result_card(note: &Note, query: &str, i18n: &crate::i18n::I18n, on_open
 
             // Como o TextView está dentro de um Viewport, rolamos o adjustment do ScrolledWindow diretamente
             let loc = tv.iter_location(&it_s);
-            let (_wx, wy) = tv.buffer_to_window_coords(gtk4::TextWindowType::Widget, loc.x(), loc.y());
+            let (_wx, wy) =
+                tv.buffer_to_window_coords(gtk4::TextWindowType::Widget, loc.x(), loc.y());
             let adj = card_scroll.vadjustment();
             let page = adj.page_size();
-            let target_y = ((wy + tv.top_margin()) as f64 - page * 0.45).clamp(adj.lower(), (adj.upper() - page).max(0.0));
+            let target_y = ((wy + tv.top_margin()) as f64 - page * 0.45)
+                .clamp(adj.lower(), (adj.upper() - page).max(0.0));
             adj.set_value(target_y);
 
             lbl.set_label(&format!("{} / {}", idx + 1, mks.len()));

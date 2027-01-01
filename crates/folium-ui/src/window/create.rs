@@ -96,13 +96,22 @@ pub(super) fn make_open_create_modal(
                             let _ = vault.save_note(&n);
                             updated = Some(n);
                         }
-                        if let Some(ref u) = updated
-                            && st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str())
-                        {
-                            st.active_note = Some(u.clone());
-                            te_r.set_text(&u.title);
+                        let tabs_cb = st.tabs_cb.borrow().clone();
+                        if let Some(ref u) = updated {
+                            if let Some(slot) = st.open_notes.iter_mut().find(|(id, _)| id == &u.id)
+                            {
+                                slot.1 = u.title.clone();
+                            }
+                            if st.active_note.as_ref().map(|a| a.id.as_str()) == Some(u.id.as_str())
+                            {
+                                st.active_note = Some(u.clone());
+                                te_r.set_text(&u.title);
+                            }
                         }
                         drop(st);
+                        if let Some(cb) = tabs_cb {
+                            cb();
+                        }
                         refresh_r();
                     },
                     {
