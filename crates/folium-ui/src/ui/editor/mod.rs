@@ -647,7 +647,33 @@ pub fn build_editor_view(
         zoom_in_btn,
         zoom_out_btn,
         zoom_reset_btn,
-    } = zoom::build_zoom_controls(&buffer, &text_view, i18n);
+    } = {
+        let initial_zoom = state.borrow().config.editor_zoom_pct as f64;
+        let state_z = Rc::clone(state);
+        let debounce_id: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let on_zoom_changed: Rc<dyn Fn(u32)> = Rc::new(move |pct| {
+            state_z.borrow_mut().config.editor_zoom_pct = pct.clamp(50, 250);
+            if let Some(id) = debounce_id.borrow_mut().take() {
+                id.remove();
+            }
+            let st_save = Rc::clone(&state_z);
+            let slot = Rc::clone(&debounce_id);
+            let id = gtk4::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(250),
+                move || {
+                    slot.borrow_mut().take();
+                    if let Some(cfg_path) = folium_core::AppConfig::default_config_path() {
+                        let _ = st_save
+                            .borrow_mut()
+                            .config
+                            .set_editor_zoom_pct(pct, &cfg_path);
+                    }
+                },
+            );
+            *debounce_id.borrow_mut() = Some(id);
+        });
+        zoom::build_zoom_controls(&buffer, &text_view, i18n, initial_zoom, on_zoom_changed)
+    };
     {
         let click = gtk4::GestureClick::new();
         click.set_propagation_phase(gtk4::PropagationPhase::Bubble);

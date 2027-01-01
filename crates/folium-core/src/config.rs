@@ -247,6 +247,8 @@ pub struct AppConfig {
     pub sidebar_width: i32,
     #[serde(default)]
     pub tabs_mode: TabsMode,
+    #[serde(default = "default_editor_zoom_pct")]
+    pub editor_zoom_pct: u32,
 }
 
 impl Default for AppConfig {
@@ -261,6 +263,7 @@ impl Default for AppConfig {
             sidebar_size: SidebarSize::default(),
             sidebar_width: default_sidebar_width(),
             tabs_mode: TabsMode::default(),
+            editor_zoom_pct: default_editor_zoom_pct(),
         }
     }
 }
@@ -371,8 +374,17 @@ impl AppConfig {
         self.sidebar_width = sidebar_width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
         self.save_to(path)
     }
+
+    pub fn set_editor_zoom_pct(&mut self, zoom_pct: u32, path: &Path) -> Result<(), FoliumError> {
+        self.editor_zoom_pct = zoom_pct.clamp(50, 250);
+        self.save_to(path)
+    }
 }
 
 fn default_sidebar_width() -> i32 {
     DEFAULT_SIDEBAR_WIDTH
+}
+
+fn default_editor_zoom_pct() -> u32 {
+    100
 }

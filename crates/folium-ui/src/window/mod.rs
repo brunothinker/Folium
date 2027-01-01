@@ -573,6 +573,9 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
         let state_close = Rc::clone(&state);
         window.connect_close_request(move |_| {
             flush_active_note(&state_close);
+            if let Some(cfg_path) = AppConfig::default_config_path() {
+                let _ = state_close.borrow().config.save_to(&cfg_path);
+            }
             gtk4::glib::Propagation::Proceed
         });
     }

@@ -29,8 +29,12 @@ pub fn build_zoom_controls(
     buffer: &gtk4::TextBuffer,
     text_view: &gtk4::TextView,
     i18n: &I18n,
+    initial_zoom_pct: f64,
+    on_zoom_changed: Rc<dyn Fn(u32)>,
 ) -> ZoomControls {
-    let zoom_pct = Rc::new(RefCell::new(100.0f64));
+    let initial = initial_zoom_pct.clamp(50.0, 250.0).round();
+    let zoom_pct = Rc::new(RefCell::new(initial));
+    let is_initializing = Rc::new(std::cell::Cell::new(true));
     let zoom_css = gtk4::CssProvider::new();
     if let Some(display) = gtk4::gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
@@ -82,8 +86,11 @@ pub fn build_zoom_controls(
         let pf = page_frame.clone();
         let tv = text_view.clone();
         let zbuf = buffer.clone();
+        let init_flag = Rc::clone(&is_initializing);
+        let on_chg = Rc::clone(&on_zoom_changed);
         Rc::new(move |val: f64| {
             let clamped = val.clamp(50.0, 250.0).round();
+            let changed = (*zp.borrow() - clamped).abs() > 0.5;
             *zp.borrow_mut() = clamped;
             let render_scale = render_scale_for_zoom(clamped);
 
@@ -109,6 +116,9 @@ pub fn build_zoom_controls(
             zbtn.set_label(&format!("{}%", clamped as i32));
             if (zscale.value() - clamped).abs() > 0.5 {
                 zscale.set_value(clamped);
+            }
+            if !init_flag.get() && changed {
+                on_chg(clamped as u32);
             }
         })
     };
@@ -160,7 +170,8 @@ pub fn build_zoom_controls(
             az(cur + 10.0);
         });
     }
-    apply_zoom(100.0);
+    apply_zoom(initial);
+    is_initializing.set(false);
 
     {
         let az = Rc::clone(&apply_zoom);
