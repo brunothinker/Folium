@@ -4,9 +4,11 @@ use gtk4::prelude::*;
 use gtk4::{Justification, TextBuffer, TextTag, TextTagTable};
 
 mod clipboard;
+pub mod code_block;
 mod format;
 mod links_dividers;
 mod lists;
+mod markdown_paste;
 mod serialize;
 pub mod table;
 
@@ -14,6 +16,7 @@ pub use clipboard::*;
 pub use format::*;
 pub use links_dividers::*;
 pub use lists::*;
+pub use markdown_paste::*;
 pub use serialize::*;
 
 thread_local! {

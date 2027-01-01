@@ -125,9 +125,25 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
     }
 
     let mut iter = buffer.iter_at_offset(buffer.cursor_position());
+    let mut numbered_idx: usize = 0;
     for (idx, block) in blocks.iter().enumerate() {
+        if !matches!(block, Block::NumberedItem { .. }) {
+            numbered_idx = 0;
+        }
         if idx > 0 {
-            buffer.insert(&mut iter, "\n");
+            let prev = &blocks[idx - 1];
+            let same_list = matches!(
+                (prev, block),
+                (Block::BulletItem { .. }, Block::BulletItem { .. })
+                    | (Block::NumberedItem { .. }, Block::NumberedItem { .. })
+                    | (Block::ChecklistItem { .. }, Block::ChecklistItem { .. })
+            );
+            let is_divider_edge = matches!(prev, Block::Divider) || matches!(block, Block::Divider);
+            if same_list || is_divider_edge {
+                buffer.insert(&mut iter, "\n");
+            } else {
+                buffer.insert(&mut iter, "\n\n");
+            }
         }
         let line_start_offset = iter.offset();
         match block {
@@ -149,7 +165,9 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
                 insert_spans(buffer, &mut iter, spans);
             }
             Block::NumberedItem { spans } => {
-                insert_marker(buffer, &mut iter, "1. ", spans);
+                numbered_idx += 1;
+                let prefix = format!("{numbered_idx}. ");
+                insert_marker(buffer, &mut iter, &prefix, spans);
                 insert_spans(buffer, &mut iter, spans);
             }
             Block::ChecklistItem { checked, spans } => {
@@ -159,8 +177,15 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
             Block::Quote { spans } => {
                 insert_spans(buffer, &mut iter, spans);
             }
-            Block::Code { code, .. } => {
-                buffer.insert(&mut iter, code);
+            Block::Code { .. } => {
+                super::code_block::ensure_tag(buffer);
+                let start_off = iter.offset();
+                let anchor = buffer.create_child_anchor(&mut iter);
+                if let Some(tag) = buffer.tag_table().lookup(super::code_block::CODE_TAG) {
+                    let start = buffer.iter_at_offset(start_off);
+                    buffer.apply_tag(&tag, &start, &iter);
+                }
+                super::code_block::register_code_block(&anchor, block.clone());
             }
             Block::Table { .. } => {
                 let start_off = iter.offset();
@@ -178,7 +203,6 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
                     let start = buffer.iter_at_offset(start_off);
                     buffer.apply_tag(&tag, &start, &iter);
                 }
-                buffer.insert(&mut iter, "\n");
             }
             Block::Image { .. } => {}
         }

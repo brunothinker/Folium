@@ -32,6 +32,7 @@ pub(super) fn attach_clipboard_and_keys(
         let tv_clip = text_view.clone();
         let rich_clip = Rc::clone(&rich_clipboard);
         buffer_adapter::table::set_on_change(Rc::clone(&history.schedule_snapshot));
+        buffer_adapter::code_block::set_on_change(Rc::clone(&history.schedule_snapshot));
         let rec_clip = Rc::clone(&history.record_snapshot);
         let flag_clip = Rc::clone(&history.is_restoring_history);
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
@@ -207,7 +208,6 @@ pub(super) fn attach_clipboard_and_keys(
                 return gtk4::glib::Propagation::Stop;
             }
             if ctrl
-                && !shift
                 && key
                     .name()
                     .as_deref()
@@ -215,14 +215,26 @@ pub(super) fn attach_clipboard_and_keys(
                     .unwrap_or(false)
             {
                 let buf_p = buf_clip.clone();
+                let tv_p = tv_clip.clone();
                 let rich_p = Rc::clone(&rich_clip);
                 let rec_p = Rc::clone(&rec_clip);
                 let flag_p = Rc::clone(&flag_clip);
+                let plain_only = shift;
                 tv_clip
                     .clipboard()
                     .read_text_async(None::<&gtk4::gio::Cancellable>, move |res| {
                         if let Ok(Some(text)) = res {
                             let text_str = text.to_string();
+                            if plain_only {
+                                buf_p.begin_user_action();
+                                if let Some((mut s, mut e)) = buf_p.selection_bounds() {
+                                    buf_p.delete(&mut s, &mut e);
+                                }
+                                buf_p.insert_at_cursor(&text_str);
+                                buf_p.end_user_action();
+                                rec_p();
+                                return;
+                            }
                             let rich_match = buffer_adapter::get_shared_rich_clipboard(&text_str)
                                 .or_else(|| {
                                     rich_p
@@ -232,9 +244,17 @@ pub(super) fn attach_clipboard_and_keys(
                                         .map(|(_, blocks)| blocks.clone())
                                 });
 
-                            if let Some(blocks) = rich_match {
+                            if let Some(blocks) = rich_match
+                                .or_else(|| buffer_adapter::parse_markdown_to_blocks(&text_str))
+                            {
                                 *flag_p.borrow_mut() = true;
                                 buffer_adapter::insert_blocks_at_cursor(&buf_p, &blocks);
+                                buffer_adapter::autolink_buffer(&buf_p);
+                                let inner = (tv_p.allocated_width()
+                                    - tv_p.left_margin()
+                                    - tv_p.right_margin())
+                                .max(1);
+                                buffer_adapter::sync_divider_widgets(&tv_p, inner);
                                 *flag_p.borrow_mut() = false;
                             } else {
                                 buf_p.begin_user_action();

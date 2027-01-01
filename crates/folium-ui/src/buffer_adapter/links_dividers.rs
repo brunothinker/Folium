@@ -153,7 +153,9 @@ pub fn sync_divider_widgets(text_view: &gtk4::TextView, inner_width: i32) {
     let mut iter = buffer.start_iter();
     loop {
         if let Some(anchor) = iter.child_anchor() {
-            if table::is_table_anchor(&iter, &buffer) {
+            if table::is_table_anchor(&iter, &buffer)
+                || super::code_block::is_code_anchor(&iter, &buffer)
+            {
                 if !iter.forward_char() {
                     break;
                 }
@@ -181,4 +183,5 @@ pub fn sync_divider_widgets(text_view: &gtk4::TextView, inner_width: i32) {
         }
     }
     table::sync_table_widgets(text_view, inner_width);
+    super::code_block::sync_code_widgets(text_view, inner_width);
 }

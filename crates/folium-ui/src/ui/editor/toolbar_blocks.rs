@@ -306,6 +306,22 @@ pub(super) fn build_block_controls(deps: BlocksDeps<'_>) {
         }
         toolbar_slot.append(&table_btn);
 
+        buffer_adapter::code_block::set_labels(i18n.t("code.placeholder"), i18n.t("code.copy"));
+        let code_btn = make_tb_btn("utilities-terminal-symbolic", "toolbar.code");
+        {
+            let buf = buffer.clone();
+            let tv = text_view.clone();
+            let rec = Rc::clone(record_snapshot);
+            code_btn.connect_clicked(move |_| {
+                buffer_adapter::code_block::insert_code_block(&buf, None, "");
+                let inner = (tv.allocated_width() - tv.left_margin() - tv.right_margin()).max(1);
+                buffer_adapter::code_block::sync_code_widgets(&tv, inner);
+                rec();
+                buffer_adapter::table::grab_active_or_main_focus(&tv);
+            });
+        }
+        toolbar_slot.append(&code_btn);
+
         {
             let key_ctrl_list = gtk4::EventControllerKey::new();
             let buf_list = buffer.clone();

@@ -521,6 +521,21 @@ pub fn install_editor_css() {
             background-color: transparent;
             opacity: 1.0;
         }
+        .folium-code-block {
+            background-color: alpha(@window_fg_color, 0.04);
+            border: 1px solid alpha(@window_fg_color, 0.14);
+            border-radius: 8px;
+        }
+        .folium-code-lang {
+            background-color: transparent;
+            border: none;
+            box-shadow: none;
+            padding: 0;
+            min-height: 0;
+        }
+        .folium-code-view, .folium-code-view text {
+            background-color: transparent;
+        }
         .folium-info-list label {
             caret-color: transparent;
         }

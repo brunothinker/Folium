@@ -230,5 +230,8 @@
   "search.for": "para",
   "search.prev_match": "Ocorrência anterior",
   "search.next_match": "Próxima ocorrência",
-  "search.open": "Abrir"
+  "search.open": "Abrir",
+  "toolbar.code": "Inserir bloco de código",
+  "code.placeholder": "código / arquivo",
+  "code.copy": "Copiar código"
 }

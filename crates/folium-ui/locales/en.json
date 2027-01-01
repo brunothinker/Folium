@@ -230,5 +230,8 @@
   "search.for": "for",
   "search.prev_match": "Previous match",
   "search.next_match": "Next match",
-  "search.open": "Open"
+  "search.open": "Open",
+  "toolbar.code": "Insert Code Block",
+  "code.placeholder": "code / filename",
+  "code.copy": "Copy code"
 }

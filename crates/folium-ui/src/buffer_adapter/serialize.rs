@@ -229,12 +229,15 @@ pub fn load_blocks_into_buffer(buffer: &TextBuffer, blocks: &[Block]) {
                     buffer.apply_tag(&tag, &line_start, &iter);
                 }
             }
-            Block::Code { code, .. } => {
-                buffer.insert(&mut iter, code);
-                let line_start = buffer.iter_at_offset(line_start_offset);
-                if let Some(tag) = table.lookup("block:code") {
-                    buffer.apply_tag(&tag, &line_start, &iter);
+            Block::Code { .. } => {
+                super::code_block::ensure_tag(buffer);
+                let start_off = iter.offset();
+                let anchor = buffer.create_child_anchor(&mut iter);
+                if let Some(tag) = buffer.tag_table().lookup(super::code_block::CODE_TAG) {
+                    let start = buffer.iter_at_offset(start_off);
+                    buffer.apply_tag(&tag, &start, &iter);
                 }
+                super::code_block::register_code_block(&anchor, block.clone());
             }
             Block::Divider => {
                 let _anchor = buffer.create_child_anchor(&mut iter);
@@ -390,9 +393,9 @@ pub(super) fn block_tag_from_iter(iter: &TextIter) -> Option<&'static str> {
         };
         match name.as_str() {
             "block:quote" => return Some("block:quote"),
-            "block:code" => return Some("block:code"),
             "block:divider" => return Some("block:divider"),
             "block:table" => return Some("block:table"),
+            super::code_block::CODE_TAG => return Some(super::code_block::CODE_TAG),
             _ => {}
         }
     }
@@ -417,6 +420,16 @@ pub fn try_save_buffer_to_blocks(buffer: &TextBuffer) -> Result<Vec<Block>, i32>
         let block_tag = block_tag_from_iter(&cur);
         if block_tag == Some("block:divider") {
             blocks.push(Block::Divider);
+            continue;
+        }
+        if block_tag == Some(super::code_block::CODE_TAG) {
+            if let Some(line_iter) = buffer.iter_at_line(line)
+                && let Some(anchor) = line_iter.child_anchor()
+                && let Some(cb) = super::code_block::save_code_at_anchor(&anchor)
+            {
+                blocks.push(cb);
+                continue;
+            }
             continue;
         }
         if block_tag == Some("block:table") {
