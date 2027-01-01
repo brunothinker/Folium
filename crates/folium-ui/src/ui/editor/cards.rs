@@ -100,39 +100,77 @@ pub fn build_note_cards_rail(
     root.append(&inner);
     root.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
 
-    // Mouse wheel over the card rail switches to the previous/next open note directly.
+    // Mouse wheel moves the card highlight immediately and debounces the actual note load.
     let scroll_ctrl = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
     let st_s = Rc::clone(state);
+    let list_s = list_box.clone();
+    let pending_idx: Rc<std::cell::Cell<Option<usize>>> = Rc::new(std::cell::Cell::new(None));
+    let debounce_src: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
     scroll_ctrl.connect_scroll(move |_, _, dy| {
         if dy.abs() < 0.01 {
             return gtk4::glib::Propagation::Proceed;
         }
-        let target_id = {
+        let (next_idx, target_id) = {
             let st = st_s.borrow();
             if st.open_notes.len() < 2 {
-                None
-            } else {
-                let active_id = st.active_note.as_ref().map(|n| n.id.as_str());
-                let cur_idx = active_id
-                    .and_then(|aid| st.open_notes.iter().position(|(id, _)| id == aid))
-                    .unwrap_or(0);
-                let next_idx = if dy > 0.0 {
-                    (cur_idx + 1).min(st.open_notes.len() - 1)
-                } else {
-                    cur_idx.saturating_sub(1)
-                };
-                if next_idx != cur_idx {
-                    st.open_notes.get(next_idx).map(|(id, _)| id.clone())
-                } else {
-                    None
-                }
+                return gtk4::glib::Propagation::Proceed;
             }
+            let cur_idx = pending_idx.get().unwrap_or_else(|| {
+                let active_id = st.active_note.as_ref().map(|n| n.id.as_str());
+                active_id
+                    .and_then(|aid| st.open_notes.iter().position(|(id, _)| id == aid))
+                    .unwrap_or(0)
+            });
+            let next_idx = if dy > 0.0 {
+                (cur_idx + 1).min(st.open_notes.len() - 1)
+            } else {
+                cur_idx.saturating_sub(1)
+            };
+            if next_idx == cur_idx {
+                return gtk4::glib::Propagation::Stop;
+            }
+            (
+                next_idx,
+                st.open_notes.get(next_idx).map(|(id, _)| id.clone()),
+            )
         };
-        if let Some(id) = target_id {
-            on_switch(id);
-            return gtk4::glib::Propagation::Stop;
+
+        let Some(target_id) = target_id else {
+            return gtk4::glib::Propagation::Proceed;
+        };
+
+        pending_idx.set(Some(next_idx));
+
+        // Update visual highlight immediately without reloading the note.
+        let mut i = 0usize;
+        let mut child = list_s.first_child();
+        while let Some(w) = child {
+            let next = w.next_sibling();
+            if i == next_idx {
+                w.add_css_class("folium-note-card-active");
+            } else {
+                w.remove_css_class("folium-note-card-active");
+            }
+            i += 1;
+            child = next;
         }
-        gtk4::glib::Propagation::Proceed
+
+        // Reset debounce timer so the note only loads after scrolling stops.
+        if let Some(prev) = debounce_src.borrow_mut().take() {
+            prev.remove();
+        }
+        let p_idx = Rc::clone(&pending_idx);
+        let d_src = Rc::clone(&debounce_src);
+        let on_sw = Rc::clone(&on_switch);
+        let src_id =
+            gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(550), move || {
+                d_src.borrow_mut().take();
+                p_idx.set(None);
+                on_sw(target_id);
+            });
+        *debounce_src.borrow_mut() = Some(src_id);
+
+        gtk4::glib::Propagation::Stop
     });
     scroll.add_controller(scroll_ctrl);
 
