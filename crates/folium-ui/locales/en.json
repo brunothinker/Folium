@@ -217,5 +217,18 @@
   "cards.words": "words",
   "cards.chars": "characters",
   "cards.just_now": "now",
-  "cards.active_notes": "Active Notes"
+  "cards.active_notes": "Active Notes",
+  "sidebar.no_matching_notes": "No notes match this title",
+  "search.title": "Search results",
+  "search.empty_title": "No results found",
+  "search.empty_header_prefix": "No results for",
+  "search.empty_description": "No notes contain \"{query}\" in their content.\nTry searching for another term or check your spelling.",
+  "search.note_singular": "note found",
+  "search.note_plural": "notes found",
+  "search.hit_singular": "match",
+  "search.hit_plural": "matches",
+  "search.for": "for",
+  "search.prev_match": "Previous match",
+  "search.next_match": "Next match",
+  "search.open": "Open"
 }

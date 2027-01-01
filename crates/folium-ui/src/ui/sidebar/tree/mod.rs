@@ -93,6 +93,32 @@ pub fn populate_tree_level(
     editor_title_entry: &gtk4::Entry,
     editor_buffer: &gtk4::TextBuffer,
 ) {
+    if parent_id.is_none() && folders.is_empty() && notes.is_empty() {
+        let msg = {
+            let st = state.borrow();
+            st.i18n.t("sidebar.no_matching_notes").to_string()
+        };
+        let label = gtk4::Label::builder()
+            .label(&msg)
+            .halign(gtk4::Align::Center)
+            .justify(gtk4::Justification::Center)
+            .wrap(true)
+            .margin_top(24)
+            .margin_bottom(24)
+            .margin_start(12)
+            .margin_end(12)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        let row = gtk4::ListBoxRow::builder()
+            .selectable(false)
+            .activatable(false)
+            .focusable(false)
+            .child(&label)
+            .build();
+        list.append(&row);
+        return;
+    }
+
     if parent_id.is_none() {
         let pinned_folders: Vec<&Folder> = folders.iter().filter(|f| f.pinned).collect();
         let pinned_notes: Vec<&Note> = notes.iter().filter(|n| n.pinned).collect();

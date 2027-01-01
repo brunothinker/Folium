@@ -7,3 +7,4 @@ pub use config::{AppConfig, ShortcutsConfig, SidebarSize, SortOrder, TabsMode, T
 pub use error::FoliumError;
 pub use models::{Block, Folder, Note, Span, TableCell, TextAlign};
 pub use storage::Vault;
+pub mod search;

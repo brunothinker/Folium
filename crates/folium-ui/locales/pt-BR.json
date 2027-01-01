@@ -217,5 +217,18 @@
   "cards.words": "palavras",
   "cards.chars": "caracteres",
   "cards.just_now": "agora",
-  "cards.active_notes": "Notas Ativas"
+  "cards.active_notes": "Notas Ativas",
+  "sidebar.no_matching_notes": "Nenhuma nota com esse título",
+  "search.title": "Resultados da busca",
+  "search.empty_title": "Nenhum resultado encontrado",
+  "search.empty_header_prefix": "Nenhum resultado para",
+  "search.empty_description": "Não encontramos nenhuma nota contendo \"{query}\" no conteúdo.\nTente buscar por outro termo ou verifique a ortografia.",
+  "search.note_singular": "nota encontrada",
+  "search.note_plural": "notas encontradas",
+  "search.hit_singular": "ocorrência",
+  "search.hit_plural": "ocorrências",
+  "search.for": "para",
+  "search.prev_match": "Ocorrência anterior",
+  "search.next_match": "Próxima ocorrência",
+  "search.open": "Abrir"
 }

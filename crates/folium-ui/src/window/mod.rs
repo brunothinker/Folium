@@ -148,8 +148,10 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     let content_stack = gtk4::Stack::builder()
         .transition_type(gtk4::StackTransitionType::Crossfade)
         .build();
+    let search_view = Rc::new(crate::ui::search::SearchResultsView::new());
     content_stack.add_named(&welcome_toolbar, Some("welcome"));
     content_stack.add_named(&editor.toolbar, Some("editor"));
+    content_stack.add_named(&search_view.root, Some("search"));
     content_stack.set_visible_child_name("welcome");
 
     let content_page = adw::NavigationPage::builder()
@@ -387,8 +389,111 @@ fn build_ui_at(app: &adw::Application, initial_page: Option<&str>) {
     );
     {
         let refresh = Rc::clone(&refresh_lists_impl);
-        sidebar_search_entry.connect_search_changed(move |_| {
+        let sv = Rc::clone(&search_view);
+        let cstk = content_stack.clone();
+        let st_s = Rc::clone(&state);
+        let stk_s = stack.clone();
+        let entry_s = sidebar_search_entry.clone();
+        let te_s = editor.title_entry.clone();
+        let buf_s = editor.buffer.clone();
+        {
+            let entry_esc = sidebar_search_entry.clone();
+            let cstk_esc = content_stack.clone();
+            let key_ctrl = gtk4::EventControllerKey::new();
+            key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            key_ctrl.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk4::gdk::Key::Escape
+                    && (!entry_esc.text().is_empty()
+                        || cstk_esc.visible_child_name().as_deref() == Some("search"))
+                {
+                    entry_esc.set_text("");
+                    return gtk4::glib::Propagation::Stop;
+                }
+                gtk4::glib::Propagation::Proceed
+            });
+            window.add_controller(key_ctrl);
+        }
+
+        sidebar_search_entry.connect_search_changed(move |entry| {
             refresh();
+            let query = entry.text().trim().to_string();
+            if query.is_empty() {
+                let has_active = st_s.borrow().active_note.is_some();
+                cstk.set_visible_child_name(if has_active { "editor" } else { "welcome" });
+                return;
+            }
+
+            let notes = {
+                let st = st_s.borrow();
+                let Some(vault) = st.vault.as_ref() else {
+                    return;
+                };
+                match vault.list_notes() {
+                    Ok(list) => list,
+                    Err(err) => {
+                        eprintln!("Failed to list notes for search: {err}");
+                        return;
+                    }
+                }
+            };
+
+            let on_open: crate::ui::search::OnOpenMatch = {
+                let st_o = Rc::clone(&st_s);
+                let cstk_o = cstk.clone();
+                let stk_o = stk_s.clone();
+                let entry_o = entry_s.clone();
+                let rf_o = Rc::clone(&refresh);
+                let te_o = te_s.clone();
+                let buf_o = buf_s.clone();
+                let q_o = query.clone();
+                Rc::new(move |note_id, match_idx| {
+                    let loaded = {
+                        let st = st_o.borrow();
+                        st.vault.as_ref().and_then(|v| v.load_note(&note_id).ok())
+                    };
+                    if let Some(note) = loaded {
+                        let tabs_cb = {
+                            let mut st = st_o.borrow_mut();
+                            if !st.open_notes.iter().any(|(id, _)| id == &note.id) {
+                                st.open_notes.push((note.id.clone(), note.title.clone()));
+                            }
+                            st.active_note = Some(note.clone());
+                            st.tabs_cb.borrow().clone()
+                        };
+                        te_o.set_text(&note.title);
+                        crate::buffer_adapter::load_blocks_into_buffer(&buf_o, &note.blocks);
+                        if let Some(cb) = tabs_cb {
+                            cb();
+                        }
+                        entry_o.set_text("");
+                        stk_o.set_visible_child_name("editor");
+                        cstk_o.set_visible_child_name("editor");
+                        rf_o();
+                        if let Some(target_idx) = match_idx {
+                            let mut it = buf_o.start_iter();
+                            let mut cur = 0usize;
+                            while let Some((s, e)) = it.forward_search(
+                                &q_o,
+                                gtk4::TextSearchFlags::CASE_INSENSITIVE,
+                                None,
+                            ) {
+                                if cur == target_idx {
+                                    buf_o.select_range(&s, &e);
+                                    break;
+                                }
+                                cur += 1;
+                                it = e;
+                            }
+                        }
+                    }
+                })
+            };
+
+            {
+                let st = st_s.borrow();
+                sv.update(&query, &notes, &st.i18n, &on_open);
+            }
+            cstk.set_visible_child_name("search");
         });
     }
     {
