@@ -89,7 +89,7 @@ fn schedule_fit_width_clamps_to_a4_and_wraps_only_on_overflow() {
     );
 
     assert!(
-        fit_fn.contains("let menu_reserve = 52 + grid_overhead;")
+        fit_fn.contains("let page_budget = (b.width_request() - grid_overhead).max(96);")
             && fit_fn.contains("max_cell_w = (page_budget - other_cols).max(96);"),
         "schedule_fit_width must clamp cell width to the remaining A4 page budget"
     );
@@ -434,7 +434,7 @@ fn table_alignment_menu_and_layout_invariants() {
     // Layout invariant: outer stays full-width while inner wraps grid + menu_btn
     assert!(
         table_src.contains("inner.append(&grid);")
-            && table_src.contains("inner.append(&menu_btn);")
+            && table_src.contains("overlay.add_overlay(&menu_btn);") && table_src.contains("g.compute_bounds(&ov)")
             && table_src.contains("outer.append(&inner);"),
         "table.rs must wrap grid and menu_btn inside `inner` so the 3-dot button follows table alignment"
     );

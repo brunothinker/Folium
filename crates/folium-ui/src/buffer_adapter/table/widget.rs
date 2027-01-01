@@ -157,11 +157,51 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
 
                 let inner = GtkBox::builder()
                     .orientation(Orientation::Horizontal)
-                    .spacing(4)
+                    .spacing(0)
                     .build();
                 inner.append(&grid);
-                inner.append(&menu_btn);
                 outer.append(&inner);
+
+                // Mount the 3-dot menu button on the editor Overlay so it floats in the
+                // right A4 margin without shrinking or altering the table's internal layout.
+                if let Some(overlay) = text_view
+                    .parent()
+                    .and_then(|p| p.downcast::<gtk4::Overlay>().ok())
+                {
+                    menu_btn.set_halign(Align::Start);
+                    menu_btn.set_valign(Align::Start);
+                    overlay.add_overlay(&menu_btn);
+                    overlay.set_clip_overlay(&menu_btn, false);
+
+                    let ov_weak = overlay.downgrade();
+                    let grid_weak = grid.downgrade();
+                    let btn_weak = menu_btn.downgrade();
+                    outer.add_tick_callback(move |_, _| {
+                        let (Some(ov), Some(g), Some(btn)) =
+                            (ov_weak.upgrade(), grid_weak.upgrade(), btn_weak.upgrade())
+                        else {
+                            return gtk4::glib::ControlFlow::Break;
+                        };
+                        if !g.is_mapped() {
+                            btn.set_visible(false);
+                            return gtk4::glib::ControlFlow::Continue;
+                        }
+                        if let Some(bounds) = g.compute_bounds(&ov) {
+                            let x = (bounds.x() + bounds.width() + 6.0).round().max(0.0) as i32;
+                            let y = bounds.y().round().max(0.0) as i32;
+                            if btn.margin_start() != x {
+                                btn.set_margin_start(x);
+                            }
+                            if btn.margin_top() != y {
+                                btn.set_margin_top(y);
+                            }
+                            if !btn.is_visible() {
+                                btn.set_visible(true);
+                            }
+                        }
+                        gtk4::glib::ControlFlow::Continue
+                    });
+                }
 
                 let live = LiveTable {
                     selected_cells: Rc::new(RefCell::new(HashSet::new())),

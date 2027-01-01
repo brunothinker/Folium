@@ -79,10 +79,9 @@ pub(super) fn fit_cell_width(tv: &TextView) {
             if let Ok(b) = node.clone().downcast::<GtkBox>()
                 && b.width_request() >= 240
             {
-                // Reserve space for the 3-dot button, grid borders, column spacing, and hyphenation overhang.
+                // Reserve space only for grid borders and column spacing; the 3-dot menu sits outside the margin.
                 let grid_overhead = (col_widths.len() as i32) + 4;
-                let menu_reserve = 52 + grid_overhead;
-                let page_budget = (b.width_request() - menu_reserve).max(96);
+                let page_budget = (b.width_request() - grid_overhead).max(96);
                 let other_cols: i32 = col_widths
                     .iter()
                     .filter(|(c, _)| **c != my_col)

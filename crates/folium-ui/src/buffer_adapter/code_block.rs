@@ -242,7 +242,7 @@ pub fn sync_code_widgets(text_view: &TextView, inner_width: i32) {
                 if let Some(Block::Code { language, code }) = block {
                     let lang_rc = Rc::new(RefCell::new(language));
                     let (wrapper, code_buf) =
-                        build_code_widget(Rc::clone(&lang_rc), &code, (inner_width - 16).max(240));
+                        build_code_widget(Rc::clone(&lang_rc), &code, inner_width.max(240));
                     text_view.add_child_at_anchor(&wrapper, &anchor);
                     LIVE_CODES.with(|m| {
                         m.borrow_mut().insert(
