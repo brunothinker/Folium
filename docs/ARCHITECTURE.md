@@ -16,7 +16,7 @@ flowchart TB
     subgraph UI["folium-ui (GTK4 / Libadwaita)"]
         W[window/*<br/>Assembly, tabs, global shortcuts]
         S[state.rs<br/>AppState & sidebar history]
-        V[ui/*<br/>editor, sidebar, trash, settings]
+        V[ui/*<br/>editor, sidebar, search, trash, settings]
         BA[buffer_adapter/*<br/>TextBuffer ↔ Block bridge + tables]
         W --> S
         W --> V
@@ -51,6 +51,7 @@ flowchart TB
     │   │   ├── lib.rs
     │   │   ├── error.rs
     │   │   ├── config.rs
+    │   │   ├── search.rs
     │   │   ├── models/ (mod.rs, note.rs, folder.rs, block.rs)
     │   │   └── storage/ (mod.rs, vault.rs)
     │   └── tests/ (config.rs, vault_edges.rs, vault_flow.rs)
@@ -69,6 +70,7 @@ flowchart TB
             │   └── table/ (mod.rs, widget.rs, cell.rs, ops.rs, layout.rs, css.rs, tests.rs)
             └── ui/
                 ├── mod.rs
+                ├── search/ (mod.rs)
                 ├── settings.rs
                 ├── settings_shortcuts/ (mod.rs, modal.rs)
                 ├── trash/ (mod.rs, list.rs)
@@ -151,6 +153,15 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 </details>
 
 <details>
+<summary><code>src/search.rs</code>: case-insensitive vault search</summary>
+
+- Defines `SearchSnippet` and `SearchResult`.
+- `extract_note_text`: flattens textual content across paragraphs, headings, lists, quotes, code blocks, tables, and image alt text.
+- `search_notes`: performs case-insensitive matching across titles and body text, returning match counts and contextual snippets.
+
+</details>
+
+<details>
 <summary><code>src/models/</code>: domain models</summary>
 
 - `note.rs`: `Note` (id, title, `folder_id`, `pinned`, timestamps, tags, `blocks`).
@@ -182,7 +193,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/window/</code>: window assembly and top-level wiring</summary>
 
-- `mod.rs`: `build_ui` entry point composing the split view, editor, trash, settings, and window close flush (including bottom-bar `SizeGroup` alignment for the collapsed rail footer).
+- `mod.rs`: `build_ui` entry point composing the split view, editor, search results view, trash, settings, global `Esc` capture handler to exit search, and window close flush (including bottom-bar `SizeGroup` alignment for the collapsed rail footer).
 - `sidebar_shell.rs`: builds `SidebarShell` (header with collapse button, search, sort, tree container, footer controls, and expanded/collapsed `Stack` switching via `toggle_sidebar`).
 - `tabs.rs`: `wire_tabs_title_and_save` — switches between Classic tabs and the Cards rail (`TabsMode`), shares `switch_to_note`/`close_note` callbacks, caches inactive card stats (`NoteStatsCache`), handles vertical-only `GestureDrag` card reordering (with a 6px drag threshold), inline title rename, and `save_active`.
 - `shortcuts.rs`: `install_global_shortcuts` — global vault/editor keybindings, `Alt+B` toggle sidebar, `Alt+P` pin/unpin, `F2` rename, `Alt+Enter` Properties, and sidebar clipboard routing.
@@ -249,6 +260,14 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 </details>
 
 <details>
+<summary><code>src/ui/search/</code>: vault search results view</summary>
+
+- `mod.rs`: `SearchResultsView` and `OnOpenMatch` callback using a flat `libadwaita::HeaderBar` (`pack_start` title + universal end window controls), localized `i18n` labels/tooltips, and a `libadwaita::StatusPage` empty state.
+- Renders single-column result cards with real `buffer_adapter` formatting tags, match highlighting, `Viewport` scroll forwarding, and `jump_to` navigation across matches (compensating `top_margin`).
+
+</details>
+
+<details>
 <summary><code>src/ui/trash/</code>, <code>src/ui/settings.rs</code>, <code>src/ui/settings_shortcuts/</code>: secondary views</summary>
 
 - `trash/mod.rs` & `trash/list.rs`: `TrashView`, search, sorting, read-only preview, restore, and confirmed permanent deletion.
@@ -279,6 +298,7 @@ cargo clippy --all-targets -- -D warnings
 | `folium-core/tests/vault_flow.rs` | 6 | End-to-end note/folder lifecycle and config persistence |
 | `folium-core/tests/vault_edges.rs` | 11 | Trash, folders, saving edge cases, and corrupt files |
 | `folium-core/tests/config.rs` | 9 | Defaults, legacy configs, bounds, scoped duplicates, atomic writes |
+| `folium-core/src/search.rs` | 1 | Case-insensitive search across paragraphs, code blocks, and tables |
 | `folium-ui/src/buffer_adapter/tests.rs` | 2 | Block/style roundtrips, `patch_buffer_blocks`, lists, links, clipboard |
 | `folium-ui/src/buffer_adapter/table/tests.rs` | 12 | Table invariants (`LIVE_TABLES`, clamping, formatting, undo, relayout, alignment) |
 | `folium-ui/src/ui/editor/history.rs` | 1 | Undo cursor offset compensation with `TextChildAnchor`s |
