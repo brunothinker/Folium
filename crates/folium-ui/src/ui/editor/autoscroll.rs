@@ -16,7 +16,10 @@ pub fn install_selection_autoscroll(
     text_view: &gtk4::TextView,
     buffer: &gtk4::TextBuffer,
 ) {
+    let pressing = Rc::new(Cell::new(false));
     let dragging = Rc::new(Cell::new(false));
+    let press_x = Rc::new(Cell::new(0.0_f64));
+    let press_y = Rc::new(Cell::new(0.0_f64));
     let pointer_x = Rc::new(Cell::new(0.0_f64));
     let pointer_y = Rc::new(Cell::new(0.0_f64));
     let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
@@ -30,13 +33,23 @@ pub fn install_selection_autoscroll(
     {
         let px = Rc::clone(&pointer_x);
         let py = Rc::clone(&pointer_y);
+        let pressing_m = Rc::clone(&pressing);
         let dragging_m = Rc::clone(&dragging);
+        let press_x_m = Rc::clone(&press_x);
+        let press_y_m = Rc::clone(&press_y);
         let last_y_m = Rc::clone(&last_drag_y);
         let tv_wm = text_view.downgrade();
         motion.connect_motion(move |_, x, y| {
             px.set(x);
             py.set(y);
-            if dragging_m.get()
+            if pressing_m.get() && !dragging_m.get() {
+                let dx = (x - press_x_m.get()).abs();
+                let dy = (y - press_y_m.get()).abs();
+                if dx > 6.0 || dy > 6.0 {
+                    dragging_m.set(true);
+                }
+            }
+            if pressing_m.get()
                 && (y - last_y_m.get()).abs() > 12.0
                 && let Some(tv) = tv_wm.upgrade()
             {
@@ -53,7 +66,10 @@ pub fn install_selection_autoscroll(
     click.set_propagation_phase(gtk4::PropagationPhase::Capture);
 
     {
+        let pressing_p = Rc::clone(&pressing);
         let dragging_p = Rc::clone(&dragging);
+        let press_x_p = Rc::clone(&press_x);
+        let press_y_p = Rc::clone(&press_y);
         let timer_p = Rc::clone(&timer);
         let scroll_w = scroll.downgrade();
         let tv_w = text_view.downgrade();
@@ -70,7 +86,10 @@ pub fn install_selection_autoscroll(
                 }
             }
 
-            dragging_p.set(true);
+            pressing_p.set(true);
+            dragging_p.set(false);
+            press_x_p.set(x);
+            press_y_p.set(y);
             px_p.set(x);
             py_p.set(y);
 
@@ -88,8 +107,7 @@ pub fn install_selection_autoscroll(
 
             let id = glib::timeout_add_local(Duration::from_millis(16), move || {
                 if !dragging_t.get() {
-                    timer_t.borrow_mut().take();
-                    return glib::ControlFlow::Break;
+                    return glib::ControlFlow::Continue;
                 }
 
                 let Some(scroll_t) = scroll_wt.upgrade() else {
@@ -165,9 +183,11 @@ pub fn install_selection_autoscroll(
     }
 
     let stop_scroll: Rc<dyn Fn()> = {
+        let pressing_s = Rc::clone(&pressing);
         let dragging_s = Rc::clone(&dragging);
         let timer_s = Rc::clone(&timer);
         Rc::new(move || {
+            pressing_s.set(false);
             dragging_s.set(false);
             if let Some(id) = timer_s.borrow_mut().take() {
                 id.remove();
