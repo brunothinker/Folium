@@ -73,10 +73,10 @@ flowchart TB
                 ├── settings_shortcuts/ (mod.rs, modal.rs)
                 ├── trash/ (mod.rs, list.rs)
                 ├── sidebar/
-                │   ├── (mod.rs, ops.rs, pin.rs, rename.rs, info.rs, context_menu.rs, tests.rs)
+                │   ├── (mod.rs, ops.rs, pin.rs, rail.rs, rename.rs, info.rs, context_menu.rs, tests.rs)
                 │   └── tree/ (mod.rs, folder_row.rs, note_row.rs, interaction.rs)
                 └── editor/
-                    └── (mod.rs, layout.rs, history.rs, clipboard_keys.rs, toolbar_font.rs,
+                    └── (mod.rs, cards.rs, layout.rs, history.rs, clipboard_keys.rs, toolbar_font.rs,
                          toolbar_blocks.rs, caret.rs, color.rs, css.rs, find.rs, zoom.rs)
 ```
 
@@ -136,7 +136,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/lib.rs</code> & <code>src/error.rs</code>: public API and error types</summary>
 
-- Re-exports core types (`AppConfig`, `ShortcutsConfig`, `Note`, `Folder`, `Block`, `Span`, `TableCell`, `TextAlign`, `Vault`, `FoliumError`).
+- Re-exports core types (`AppConfig`, `ShortcutsConfig`, `SidebarSize`, `SortOrder`, `TabsMode`, `ThemeMode`, `Note`, `Folder`, `Block`, `Span`, `TableCell`, `TextAlign`, `Vault`, `FoliumError`).
 - `FoliumError` covers `Io` (with path), `Json`, `NoteNotFound`, and `FolderNotFound`.
 
 </details>
@@ -144,8 +144,8 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/config.rs</code>: user preferences and keybindings</summary>
 
-- Defines `AppConfig`, `ShortcutsConfig`, `ThemeMode`, `SidebarSize`, and `SortOrder`.
-- Includes scoped shortcuts such as `editor_delete` (default `Backspace`), allowing coexistence with vault `delete` (`Delete`).
+- Defines `AppConfig`, `ShortcutsConfig`, `ThemeMode`, `TabsMode` (`Classic` | `Cards`), `SidebarSize`, and `SortOrder`.
+- Includes `set_tabs_mode` and scoped shortcuts such as `pin` (`Alt+P`), `toggle_sidebar` (`Alt+B`), and `editor_delete` (default `Backspace`, allowing coexistence with vault `delete` (`Delete`)).
 - Missing fields fall back to defaults for backward compatibility; enforces bounds (autosave `200..=30000` ms, sidebar width `300..=480` px).
 
 </details>
@@ -182,11 +182,11 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/window/</code>: window assembly and top-level wiring</summary>
 
-- `mod.rs`: `build_ui` entry point composing the split view, editor, trash, settings, and window close flush.
-- `sidebar_shell.rs`: builds `SidebarShell` (header, search, sort, tree container, and footer controls).
-- `tabs.rs`: `wire_tabs_title_and_save` — open-note tabs, inline title rename, and `save_active`.
-- `shortcuts.rs`: `install_global_shortcuts` — global vault/editor keybindings, `Alt+P` pin/unpin, `F2` rename, `Alt+Enter` Properties, and sidebar clipboard routing.
-- `refresh.rs`: `make_refresh_lists` — rebuilds sidebar and trash views from vault state.
+- `mod.rs`: `build_ui` entry point composing the split view, editor, trash, settings, and window close flush (including bottom-bar `SizeGroup` alignment for the collapsed rail footer).
+- `sidebar_shell.rs`: builds `SidebarShell` (header with collapse button, search, sort, tree container, footer controls, and expanded/collapsed `Stack` switching via `toggle_sidebar`).
+- `tabs.rs`: `wire_tabs_title_and_save` — switches between Classic tabs and the Cards rail (`TabsMode`), shares `switch_to_note`/`close_note` callbacks, caches inactive card stats (`NoteStatsCache`), handles vertical-only `GestureDrag` card reordering (with a 6px drag threshold), inline title rename, and `save_active`.
+- `shortcuts.rs`: `install_global_shortcuts` — global vault/editor keybindings, `Alt+B` toggle sidebar, `Alt+P` pin/unpin, `F2` rename, `Alt+Enter` Properties, and sidebar clipboard routing.
+- `refresh.rs`: `make_refresh_lists` — rebuilds sidebar and trash views from vault state (promoting pinned notes first).
 - `create.rs`: `make_open_create_modal` — note and folder creation dialogs.
 - `onboarding.rs`: `build_onboarding` — welcome/empty-state view.
 
@@ -219,7 +219,8 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <details>
 <summary><code>src/ui/editor/</code>: rich-text editor</summary>
 
-- `mod.rs`: `EditorView` and `build_editor_view` wiring toolbar, buffer, tabs, and autosave.
+- `mod.rs`: `EditorView` and `build_editor_view` wiring toolbar, buffer, tabs, cards rail (aligned with topbar/status bar via vertical `SizeGroup`s), live active-card stats updates, and autosave.
+- `cards.rs`: `NoteCardsRail`, `CardProps`, `build_note_cards_rail` (with scroll-wheel note switching), `build_card_widget_with_slot`, `note_stats`, and localized `format_relative_time`.
 - `layout.rs`: `EditorChrome` and `build_chrome` (page container, scroll viewport, and bars).
 - `history.rs`: `HistoryControls` — snapshot undo/redo stack (up to 100 entries) and anchor-aware cursor diffing (`offset_with_anchors`, `find_diff_offset`).
 - `clipboard_keys.rs`: `attach_clipboard_and_keys` — custom context menu, editor shortcuts, list `Tab`/`Shift+Tab`, and table `Delete`/`BackSpace` routing.
@@ -227,7 +228,7 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 - `toolbar_blocks.rs`: alignment, lists, divider, and Insert Table popover.
 - `caret.rs`: custom white caret tracking font size/zoom; suppressed during table relayouts.
 - `color.rs`: text/highlight color palette, recents, and picker routed through `table::target_buffers_or`.
-- `css.rs`: global styles for page, sidebar densities, tabs, native `.folium-menu` popovers, and Properties lists.
+- `css.rs`: global styles for page, sidebar densities, collapsed rail, tabs, note cards (including dragging highlight), native `.folium-menu` popovers, and Properties lists.
 - `find.rs`: in-note search and match navigation.
 - `zoom.rs`: 50%–250% page zoom, synced with font tags, list indentation, and tab stops.
 
@@ -237,9 +238,10 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <summary><code>src/ui/sidebar/</code>: folder and note tree</summary>
 
 - `mod.rs`: sidebar split-width helpers and module exports.
-- `tree/mod.rs`, `tree/folder_row.rs`, `tree/note_row.rs`, `tree/interaction.rs`: recursive tree rendering, tree guides, multi-select, and drag-and-drop.
+- `tree/mod.rs`, `tree/folder_row.rs`, `tree/note_row.rs`, `tree/interaction.rs`: recursive tree rendering with Pinned/All sections, tree guides, multi-select, and drag-and-drop.
 - `ops.rs`: create, move, cut/copy/paste/duplicate, drag-and-drop handling, and sidebar undo/redo.
-- `pin.rs`: stable pinned-first sorting (`promote_pinned_notes`), localized menu label key (`pin_menu_key`), and pin/unpin toggles for notes and folders (`toggle_pin_notes`, `toggle_pin_folders`).
+- `pin.rs`: stable pinned-first sorting (`promote_pinned_notes`), localized menu label key (`pin_menu_key`), pin indicator icon (`make_pin_icon`), and pin/unpin toggles for notes and folders (`toggle_pin_notes`, `toggle_pin_folders`).
+- `rail.rs`: `CollapsedRail` and `build_collapsed_rail` (narrow 48px sidebar rail with logo/expand crossfade, trash, and settings buttons).
 - `rename.rs`: inline rename stack (`start_inline_rename`).
 - `info.rs`: Note and Folder Properties dialogs (`show_note_info_dialog`, `show_folder_info_dialog`) and recursive `compute_folder_stats`.
 - `context_menu.rs`: shared menu item builder and empty-area context menu.
@@ -250,8 +252,8 @@ Breaking any of these rules causes panics, data loss, or subtle regressions:
 <summary><code>src/ui/trash/</code>, <code>src/ui/settings.rs</code>, <code>src/ui/settings_shortcuts/</code>: secondary views</summary>
 
 - `trash/mod.rs` & `trash/list.rs`: `TrashView`, search, sorting, read-only preview, restore, and confirmed permanent deletion.
-- `settings.rs`: General and Appearance settings tabs.
-- `settings_shortcuts/mod.rs` & `settings_shortcuts/modal.rs`: scoped Shortcuts settings tab and key-capture modal.
+- `settings.rs`: General and Appearance settings tabs (including the `TabsMode` dropdown and restore-defaults handling).
+- `settings_shortcuts/mod.rs` & `settings_shortcuts/modal.rs`: scoped Shortcuts settings tab (including `pin` and `toggle_sidebar`) and key-capture modal.
 
 </details>
 
