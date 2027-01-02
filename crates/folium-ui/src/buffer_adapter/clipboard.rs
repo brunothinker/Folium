@@ -51,6 +51,15 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
             line += 1;
             continue;
         }
+        if btag == Some(super::code_block::CODE_TAG) {
+            if let Some(anchor) = line_start.child_anchor()
+                && let Some(cb) = super::code_block::save_code_at_anchor(&anchor)
+            {
+                blocks.push(cb);
+            }
+            line += 1;
+            continue;
+        }
         if btag == Some("block:divider") {
             blocks.push(Block::Divider);
             line += 1;

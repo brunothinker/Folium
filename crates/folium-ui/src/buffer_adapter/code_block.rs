@@ -162,13 +162,42 @@ fn build_code_widget(
         .tooltip_text(CODE_COPY_TOOLTIP.with(|t| t.borrow().clone()))
         .css_classes(["flat", "circular"])
         .build();
-    let delete_btn = gtk4::Button::builder()
-        .icon_name("user-trash-symbolic")
+    let menu_btn = gtk4::MenuButton::builder()
+        .icon_name("view-more-symbolic")
         .css_classes(["flat", "circular"])
         .build();
+    let menu_model = gtk4::gio::Menu::new();
+    let clip_sec = gtk4::gio::Menu::new();
+    let copy_item = gtk4::gio::MenuItem::new(
+        Some(&crate::buffer_adapter::table::tr("table.copy")),
+        Some("code.copy"),
+    );
+    copy_item.set_attribute_value("accel", Some(&"<Control>c".to_variant()));
+    clip_sec.append_item(&copy_item);
+    let cut_item = gtk4::gio::MenuItem::new(
+        Some(&crate::buffer_adapter::table::tr("table.cut")),
+        Some("code.cut"),
+    );
+    cut_item.set_attribute_value("accel", Some(&"<Control>x".to_variant()));
+    clip_sec.append_item(&cut_item);
+    menu_model.append_section(None, &clip_sec);
+
+    let del_sec = gtk4::gio::Menu::new();
+    let del_item = gtk4::gio::MenuItem::new(
+        Some(&crate::buffer_adapter::table::tr("ctx.delete")),
+        Some("code.delete"),
+    );
+    del_item.set_attribute_value("accel", Some(&"Delete".to_variant()));
+    del_sec.append_item(&del_item);
+    menu_model.append_section(None, &del_sec);
+    let menu_pop = gtk4::PopoverMenu::from_model(Some(&menu_model));
+    menu_pop.set_has_arrow(false);
+    menu_pop.add_css_class("folium-menu");
+    menu_btn.set_popover(Some(&menu_pop));
+
     header.append(&lang_label);
     header.append(&copy_btn);
-    header.append(&delete_btn);
+    header.append(&menu_btn);
 
     let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
 
@@ -215,10 +244,50 @@ fn build_code_widget(
         });
     }
     {
+        let actions = gtk4::gio::SimpleActionGroup::new();
+        let act_copy = gtk4::gio::SimpleAction::new("copy", None);
+        let buf_cp = code_buf.clone();
+        let lang_cp = Rc::clone(&language);
+        let btn_cp = menu_btn.clone();
+        act_copy.connect_activate(move |_, _| {
+            let text = buf_cp
+                .text(&buf_cp.start_iter(), &buf_cp.end_iter(), false)
+                .to_string();
+            let block = Block::Code {
+                language: lang_cp.borrow().clone(),
+                code: text.clone(),
+            };
+            super::clipboard::set_shared_rich_clipboard(text.clone(), vec![block]);
+            btn_cp.clipboard().set_text(&text);
+        });
+        actions.add_action(&act_copy);
+
+        let act_cut = gtk4::gio::SimpleAction::new("cut", None);
+        let buf_cut = code_buf.clone();
+        let lang_cut = Rc::clone(&language);
+        let btn_cut = menu_btn.clone();
+        let on_del_cut = Rc::clone(&on_delete);
+        act_cut.connect_activate(move |_, _| {
+            let text = buf_cut
+                .text(&buf_cut.start_iter(), &buf_cut.end_iter(), false)
+                .to_string();
+            let block = Block::Code {
+                language: lang_cut.borrow().clone(),
+                code: text.clone(),
+            };
+            super::clipboard::set_shared_rich_clipboard(text.clone(), vec![block]);
+            btn_cut.clipboard().set_text(&text);
+            on_del_cut();
+        });
+        actions.add_action(&act_cut);
+
+        let act_del = gtk4::gio::SimpleAction::new("delete", None);
         let on_del = Rc::clone(&on_delete);
-        delete_btn.connect_clicked(move |_| {
+        act_del.connect_activate(move |_, _| {
             on_del();
         });
+        actions.add_action(&act_del);
+        wrapper.insert_action_group("code", Some(&actions));
     }
 
     code_buf.connect_changed(|_| {
