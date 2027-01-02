@@ -173,6 +173,27 @@ pub fn sync_table_widgets(text_view: &TextView, inner_width: i32) {
                     overlay.add_overlay(&menu_btn);
                     overlay.set_clip_overlay(&menu_btn, false);
 
+                    // Remove the floating button when the table is destroyed or unmapped,
+                    // preventing duplicate/orphaned menus in the editor Overlay.
+                    {
+                        let ov_weak = overlay.downgrade();
+                        let btn_weak = menu_btn.downgrade();
+                        outer.connect_unmap(move |_| {
+                            if let Some(btn) = btn_weak.upgrade() {
+                                btn.set_visible(false);
+                            }
+                        });
+                        let ov_weak_d = ov_weak.clone();
+                        let btn_weak_d = menu_btn.downgrade();
+                        outer.connect_destroy(move |_| {
+                            if let (Some(ov), Some(btn)) =
+                                (ov_weak_d.upgrade(), btn_weak_d.upgrade())
+                            {
+                                ov.remove_overlay(&btn);
+                            }
+                        });
+                    }
+
                     let ov_weak = overlay.downgrade();
                     let grid_weak = grid.downgrade();
                     let btn_weak = menu_btn.downgrade();

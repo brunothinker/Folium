@@ -434,7 +434,8 @@ fn table_alignment_menu_and_layout_invariants() {
     // Layout invariant: outer stays full-width while inner wraps grid + menu_btn
     assert!(
         table_src.contains("inner.append(&grid);")
-            && table_src.contains("overlay.add_overlay(&menu_btn);") && table_src.contains("g.compute_bounds(&ov)")
+            && table_src.contains("overlay.add_overlay(&menu_btn);")
+            && table_src.contains("g.compute_bounds(&ov)")
             && table_src.contains("outer.append(&inner);"),
         "table.rs must wrap grid and menu_btn inside `inner` so the 3-dot button follows table alignment"
     );
