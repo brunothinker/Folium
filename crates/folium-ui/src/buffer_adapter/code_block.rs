@@ -359,40 +359,22 @@ pub fn delete_code_blocks_in_selection(text_view: &TextView) -> bool {
     if keys.is_empty() {
         return false;
     }
+    let start_off = sel_start.offset();
+    let end_off = sel_end.offset();
     let tv_idle = text_view.clone();
     gtk4::glib::idle_add_local_once(move || {
         let buf = tv_idle.buffer();
-        let Some(tag) = buf.tag_table().lookup(CODE_TAG) else {
-            return;
-        };
+        // Move focus out and hide nested code views before deleting the range,
+        // avoiding GTK4 segfaults in gtk_text_buffer_get_selection_bounds.
         tv_idle.grab_focus();
         for key in keys {
             if let Some(live) = LIVE_CODES.with(|m| m.borrow_mut().remove(&key)) {
                 live.wrapper.set_visible(false);
             }
-            let mut it = buf.start_iter();
-            let end_buf = buf.end_iter();
-            while it.offset() < end_buf.offset() {
-                if it.has_tag(&tag)
-                    && let Some(anc) = it.child_anchor()
-                    && anchor_key(&anc) == key
-                {
-                    let mut del_start = it;
-                    let mut del_end = it;
-                    del_end.forward_char();
-                    if del_end.ends_line() && del_end.offset() < buf.end_iter().offset() {
-                        del_end.forward_char();
-                    } else if del_start.starts_line() && del_start.offset() > 0 {
-                        del_start.backward_char();
-                    }
-                    buf.delete(&mut del_start, &mut del_end);
-                    break;
-                }
-                if !it.forward_char() {
-                    break;
-                }
-            }
         }
+        let mut s = buf.iter_at_offset(start_off);
+        let mut e = buf.iter_at_offset(end_off);
+        buf.delete(&mut s, &mut e);
         let tv_f = tv_idle.clone();
         gtk4::glib::idle_add_local_once(move || {
             tv_f.grab_focus();
