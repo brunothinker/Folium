@@ -249,11 +249,14 @@ pub(super) fn attach_clipboard_and_keys(
                                         .map(|(_, blocks)| blocks.clone())
                                 });
 
+                            let from_rich = rich_match.is_some();
                             if let Some(blocks) = rich_match
                                 .or_else(|| buffer_adapter::parse_markdown_to_blocks(&text_str))
                             {
                                 *flag_p.borrow_mut() = true;
-                                buffer_adapter::insert_blocks_at_cursor(&buf_p, &blocks);
+                                buffer_adapter::insert_blocks_at_cursor_with_spacing(
+                                    &buf_p, &blocks, !from_rich,
+                                );
                                 buffer_adapter::autolink_buffer(&buf_p);
                                 let inner = (tv_p.allocated_width()
                                     - tv_p.left_margin()

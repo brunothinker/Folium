@@ -124,6 +124,16 @@ pub fn extract_selection_blocks(buffer: &TextBuffer) -> Option<(String, Vec<Bloc
 
 /// Inserts rich `Block`s at the current cursor position (replacing any active selection).
 pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
+    insert_blocks_at_cursor_with_spacing(buffer, blocks, false);
+}
+
+/// Inserts rich `Block`s at the current cursor position, optionally adding blank lines
+/// between distinct blocks (used for external Markdown pastes).
+pub fn insert_blocks_at_cursor_with_spacing(
+    buffer: &TextBuffer,
+    blocks: &[Block],
+    blank_lines_between_blocks: bool,
+) {
     if blocks.is_empty() {
         return;
     }
@@ -148,7 +158,7 @@ pub fn insert_blocks_at_cursor(buffer: &TextBuffer, blocks: &[Block]) {
                     | (Block::ChecklistItem { .. }, Block::ChecklistItem { .. })
             );
             let is_divider_edge = matches!(prev, Block::Divider) || matches!(block, Block::Divider);
-            if same_list || is_divider_edge {
+            if !blank_lines_between_blocks || same_list || is_divider_edge {
                 buffer.insert(&mut iter, "\n");
             } else {
                 buffer.insert(&mut iter, "\n\n");
