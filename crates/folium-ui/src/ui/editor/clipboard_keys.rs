@@ -56,7 +56,10 @@ pub(super) fn attach_clipboard_and_keys(
             if !mods.contains(gtk4::gdk::ModifierType::CONTROL_MASK)
                 && !mods.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
             {
-                if key == gtk4::gdk::Key::Delete && buffer_adapter::table::delete_selected_cells() {
+                if key == gtk4::gdk::Key::Delete
+                    && (buffer_adapter::table::delete_selected_cells()
+                        || buffer_adapter::code_block::delete_code_blocks_in_selection(&tv_clip))
+                {
                     return gtk4::glib::Propagation::Stop;
                 }
                 if key == gtk4::gdk::Key::BackSpace && buffer_adapter::table::clear_selected_cells()

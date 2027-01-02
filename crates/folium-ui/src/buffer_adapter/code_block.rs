@@ -118,6 +118,7 @@ fn build_code_widget(
     language: Rc<RefCell<Option<String>>>,
     initial_code: &str,
     width: i32,
+    on_delete: Rc<dyn Fn()>,
 ) -> (gtk4::Box, TextBuffer) {
     let wrapper = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -161,8 +162,13 @@ fn build_code_widget(
         .tooltip_text(CODE_COPY_TOOLTIP.with(|t| t.borrow().clone()))
         .css_classes(["flat", "circular"])
         .build();
+    let delete_btn = gtk4::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .css_classes(["flat", "circular"])
+        .build();
     header.append(&lang_label);
     header.append(&copy_btn);
+    header.append(&delete_btn);
 
     let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
 
@@ -208,6 +214,12 @@ fn build_code_widget(
             btn_c.clipboard().set_text(&text);
         });
     }
+    {
+        let on_del = Rc::clone(&on_delete);
+        delete_btn.connect_clicked(move |_| {
+            on_del();
+        });
+    }
 
     code_buf.connect_changed(|_| {
         notify_changed();
@@ -241,8 +253,59 @@ pub fn sync_code_widgets(text_view: &TextView, inner_width: i32) {
                 let block = PENDING_CODES.with(|p| p.borrow_mut().remove(&key));
                 if let Some(Block::Code { language, code }) = block {
                     let lang_rc = Rc::new(RefCell::new(language));
-                    let (wrapper, code_buf) =
-                        build_code_widget(Rc::clone(&lang_rc), &code, inner_width.max(240));
+                    let tv_del = text_view.clone();
+                    let on_delete: Rc<dyn Fn()> = Rc::new(move || {
+                        let tv_idle = tv_del.clone();
+                        gtk4::glib::idle_add_local_once(move || {
+                            let buf = tv_idle.buffer();
+                            let Some(tag) = buf.tag_table().lookup(CODE_TAG) else {
+                                return;
+                            };
+                            let mut it = buf.start_iter();
+                            let end_buf = buf.end_iter();
+                            while it.offset() < end_buf.offset() {
+                                if it.has_tag(&tag)
+                                    && let Some(anc) = it.child_anchor()
+                                    && anchor_key(&anc) == key
+                                {
+                                    let mut del_start = it;
+                                    let mut del_end = it;
+                                    del_end.forward_char();
+                                    if del_end.ends_line()
+                                        && del_end.offset() < buf.end_iter().offset()
+                                    {
+                                        del_end.forward_char();
+                                    } else if del_start.starts_line() && del_start.offset() > 0 {
+                                        del_start.backward_char();
+                                    }
+                                    // Move focus out of the nested TextView BEFORE unparenting/deleting
+                                    // the anchor; otherwise GTK4 segfaults in gtk_text_buffer_get_selection_bounds
+                                    // during gtk_widget_unmap -> gtk_widget_unrealize.
+                                    tv_idle.grab_focus();
+                                    if let Some(live) =
+                                        LIVE_CODES.with(|m| m.borrow_mut().remove(&key))
+                                    {
+                                        live.wrapper.set_visible(false);
+                                    }
+                                    buf.delete(&mut del_start, &mut del_end);
+                                    break;
+                                }
+                                if !it.forward_char() {
+                                    break;
+                                }
+                            }
+                            let tv_f = tv_idle.clone();
+                            gtk4::glib::idle_add_local_once(move || {
+                                tv_f.grab_focus();
+                            });
+                        });
+                    });
+                    let (wrapper, code_buf) = build_code_widget(
+                        Rc::clone(&lang_rc),
+                        &code,
+                        inner_width.max(240),
+                        on_delete,
+                    );
                     text_view.add_child_at_anchor(&wrapper, &anchor);
                     LIVE_CODES.with(|m| {
                         m.borrow_mut().insert(
@@ -258,7 +321,7 @@ pub fn sync_code_widgets(text_view: &TextView, inner_width: i32) {
             } else {
                 LIVE_CODES.with(|m| {
                     if let Some(live) = m.borrow().get(&key) {
-                        live.wrapper.set_width_request((inner_width - 16).max(240));
+                        live.wrapper.set_width_request(inner_width.max(240));
                     }
                 });
             }
@@ -269,4 +332,71 @@ pub fn sync_code_widgets(text_view: &TextView, inner_width: i32) {
     }
     LIVE_CODES.with(|m| m.borrow_mut().retain(|k, _| active_keys.contains(k)));
     PENDING_CODES.with(|p| p.borrow_mut().retain(|k, _| active_keys.contains(k)));
+}
+
+/// Safely deletes any code block anchors inside the current selection of `text_view`.
+/// Focus is moved out before unparenting to avoid GTK4 segfaults in `gtk_text_buffer_get_selection_bounds`.
+pub fn delete_code_blocks_in_selection(text_view: &TextView) -> bool {
+    let buffer = text_view.buffer();
+    let Some((sel_start, sel_end)) = buffer.selection_bounds() else {
+        return false;
+    };
+    let Some(tag) = buffer.tag_table().lookup(CODE_TAG) else {
+        return false;
+    };
+    let mut keys = Vec::new();
+    let mut it = sel_start;
+    while it.offset() < sel_end.offset() {
+        if it.has_tag(&tag)
+            && let Some(anc) = it.child_anchor()
+        {
+            keys.push(anchor_key(&anc));
+        }
+        if !it.forward_char() {
+            break;
+        }
+    }
+    if keys.is_empty() {
+        return false;
+    }
+    let tv_idle = text_view.clone();
+    gtk4::glib::idle_add_local_once(move || {
+        let buf = tv_idle.buffer();
+        let Some(tag) = buf.tag_table().lookup(CODE_TAG) else {
+            return;
+        };
+        tv_idle.grab_focus();
+        for key in keys {
+            if let Some(live) = LIVE_CODES.with(|m| m.borrow_mut().remove(&key)) {
+                live.wrapper.set_visible(false);
+            }
+            let mut it = buf.start_iter();
+            let end_buf = buf.end_iter();
+            while it.offset() < end_buf.offset() {
+                if it.has_tag(&tag)
+                    && let Some(anc) = it.child_anchor()
+                    && anchor_key(&anc) == key
+                {
+                    let mut del_start = it;
+                    let mut del_end = it;
+                    del_end.forward_char();
+                    if del_end.ends_line() && del_end.offset() < buf.end_iter().offset() {
+                        del_end.forward_char();
+                    } else if del_start.starts_line() && del_start.offset() > 0 {
+                        del_start.backward_char();
+                    }
+                    buf.delete(&mut del_start, &mut del_end);
+                    break;
+                }
+                if !it.forward_char() {
+                    break;
+                }
+            }
+        }
+        let tv_f = tv_idle.clone();
+        gtk4::glib::idle_add_local_once(move || {
+            tv_f.grab_focus();
+        });
+    });
+    true
 }
